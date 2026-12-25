@@ -1,5 +1,7 @@
 """Source-backed reviews across different layouts of a synthetic collection."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -90,3 +92,47 @@ def test_unreadable_collection_report_retains_original_families_and_review_guide
         assert {f["label"] for f in result["families"]} == {"Prefetch", "SRUM"}
         assert any("collection report" in note.lower() for note in result["notes"])
         assert any(guide["id"] == "scope" for guide in result["checklist"])
+
+
+def test_family_uses_external_collection_provenance_and_links_tagged_source(tmp_path, monkeypatch):
+    volume = tmp_path / "volumes" / "Drive"
+    volume.mkdir(parents=True)
+    monkeypatch.setenv("FIREBLADE_IMPORT_STORAGE", str(volume.parent))
+    with TestClient(create_app(tmp_path / "cases")) as http:
+        case = http.post("/api/cases", json={"name": "External reviews"}).raise_for_status().json()
+        url = f"/api/cases/{case['id']}"
+        http.post(
+            url + "/upload?destination=Drive&organization=files",
+            files={"file": ("events.csv", b"Host,Record\nLAB,original row\n")},
+        ).raise_for_status()
+        report = next((volume / case["id"] / "collections").glob("*/collection.json"))
+        content = json.loads(report.read_text(encoding="utf-8"))
+        content["files"][0]["runs"][0]["outputs"][0]["family"] = "Recorded family"
+        report.write_text(json.dumps(content), encoding="utf-8")
+
+        def family():
+            [result] = http.get(url + "/checklist").raise_for_status().json()["families"]
+            assert result["label"] == "Recorded family"
+            return result
+
+        [source] = family()["sources"]
+        assert source["label"] == "events.csv"
+        http.post(
+            url + "/tracking/events",
+            json={"analysis": source["analysis"], "row": 1, "tags": ["test"]},
+        ).raise_for_status()
+        review = family()
+        assert review["tagged_count"] == 1
+        [tagged] = (
+            http.get(url + f"/checklist/{review['id']}/tagged").raise_for_status().json()["rows"]
+        )
+        assert (tagged["record"], tagged["line"], tagged["tags"]) == (source["record"], 1, "test")
+        proof = (
+            http.get(
+                url + "/tracking/source",
+                params={"record": tagged["record"], "line": tagged["line"]},
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert proof["row_id"] == 1 and "original row" in proof["values"]

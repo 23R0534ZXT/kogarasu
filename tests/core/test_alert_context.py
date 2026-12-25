@@ -135,9 +135,35 @@ def test_neighbor_cap_keeps_anchor_and_reports_truncation(context_collection):
     assert any(r["Relation à l’alerte"] == "Événement de l’alerte" for r in context_rows(result))
 
 
+@pytest.mark.parametrize("channel, custom", [("Sys", False), ("SystemLog", True)])
+def test_hayabusa_alias_matches_full_channel_at_shared_clock_precision(
+    context_collection, channel, custom
+):
+    collection, alert = context_collection
+    if custom:
+        config = collection.pack.root / "Hayabusa" / "rules" / "config"
+        config.mkdir(parents=True)
+        (config / "channel_abbreviations.txt").write_text(
+            "Channel,Abbreviation\nSystem,SystemLog\n", encoding="utf-8-sig"
+        )
+    alert.update(Channel=channel, Timestamp="2026-11-02T10:01:00.123456Z")
+    result = build_context(collection, alert, "alerts.timeline", 1)
+    assert result["association"] == "exact" and result["references"] == 1
+    anchors = [
+        r for r in context_rows(result) if r["Relation à l’alerte"] == "Événement de l’alerte"
+    ]
+    assert [(r["EventRecordId"], r["Channel"], r["TimeCreated"]) for r in anchors] == [
+        ("2", "System", "2026-11-02 10:01:00.1234567")
+    ]
+
+
 @pytest.mark.parametrize(
     "fields",
-    [dict(Timestamp="2026-11-02T10:01:01Z"), dict(Channel="Security")],
+    [
+        dict(Timestamp="2026-11-02T10:01:01Z", Channel="Sys"),
+        dict(Channel="Security"),
+        dict(Channel="Sec"),
+    ],
 )
 def test_record_id_does_not_override_a_conflicting_clock_or_channel(context_collection, fields):
     collection, alert = context_collection

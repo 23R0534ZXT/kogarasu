@@ -1,13 +1,12 @@
 """Prove a Hayabusa detection against one original parsed EVTX record."""
 
-import csv
 import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
 from unicodedata import normalize
 
-from fireblade.core.alert_context import parts
+from fireblade.core.alert_context import channel_aliases, parts
 from fireblade.core.case_package import portable_row_relocations
 from fireblade.core.findings import instant, level_of
 from fireblade.core.sessions import MAX_SESSION_BYTES
@@ -20,15 +19,6 @@ FIELDS = (
     ("time", "Timestamp", ("TimeCreated", "Timestamp", "DateTime")),
     ("event", "Event ID", ("EventID", "EventIdentifier")),
 )
-CHANNELS = {
-    "application": "app",
-    "security": "sec",
-    "system": "sys",
-    "microsoft-windows-sysmon/operational": "sysmon",
-    "microsoft-windows-powershell/operational": "pwsh",
-    "windows powershell": "pwshclassic",
-    "microsoft-windows-taskscheduler/operational": "tasksch",
-}
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 MAX_RECORD_CANDIDATES = 128
 DETECTOR_FIELDS = {"fireblade_evtx_source", "fireblade_alertrule", "fireblade_alertrecordid"}
@@ -164,24 +154,6 @@ def original_headers(info):
     return headers
 
 
-def channel_aliases(library):
-    aliases = dict(CHANNELS)
-    if library.tools_root:
-        config = (
-            Path(library.tools_root) / "Hayabusa" / "rules" / "config" / "channel_abbreviations.txt"
-        )
-        try:
-            with config.open(encoding="utf-8-sig", newline="") as stream:
-                fields = csv.DictReader(stream)
-                aliases.update(
-                    (row["Channel"].strip().casefold(), row["Abbreviation"].strip().casefold())
-                    for row in fields
-                )
-        except (OSError, ValueError, KeyError):
-            pass
-    return aliases
-
-
 def timestamp(value):
     # A parser's wall-clock reading is not an established UTC instant unless
     # the original field records a zone. Do not certify naive equality.
@@ -262,7 +234,7 @@ def lookup(library, identifier, index, row_id):
     wanted = {path_key(folder, aliases, value) for value in paths}
     record = get(alert, "RecordID", "EventRecordId")
     levels = get(alert, "Level")
-    channel_map = channel_aliases(library)
+    channel_map = channel_aliases(library.tools_root)
     result = {
         "alert": {
             "analysis": index,

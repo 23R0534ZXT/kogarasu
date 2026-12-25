@@ -13,6 +13,34 @@ from fireblade.core.engine import Case
 from fireblade.core.models import Filter, FormatRule, View
 from fireblade.core.timestamps import range_bound, time_from_ns, timestamp_key
 
+_CHANNEL_ALIASES = {
+    "application": "app",
+    "security": "sec",
+    "system": "sys",
+    "microsoft-windows-sysmon/operational": "sysmon",
+    "microsoft-windows-powershell/operational": "pwsh",
+    "windows powershell": "pwshclassic",
+    "microsoft-windows-taskscheduler/operational": "tasksch",
+}
+
+
+def channel_aliases(tools_root):
+    """Map original Windows channel names to the Hayabusa export abbreviations."""
+    aliases = dict(_CHANNEL_ALIASES)
+    if tools_root:
+        config = Path(tools_root) / "Hayabusa" / "rules" / "config" / "channel_abbreviations.txt"
+        try:
+            with config.open(encoding="utf-8-sig", newline="") as stream:
+                overrides = {
+                    row["Channel"].strip().casefold(): row["Abbreviation"].strip().casefold()
+                    for row in csv.DictReader(stream)
+                    if row.get("Channel") and row.get("Abbreviation")
+                }
+        except (OSError, UnicodeError, csv.Error):
+            return aliases
+        aliases.update(overrides)
+    return aliases
+
 
 def path_key(value):
     return os.path.normcase(os.path.normpath(str(value)))
@@ -130,6 +158,7 @@ def build_context(
     # contradict the individual timestamp of one member of that group.
     expected_time = stamp if not ambiguous and len(time_parts) == 1 else None
     channels = {value.casefold() for value in parts(alert.get("Channel"))}
+    channel_map = channel_aliases(collection.pack.root) if channels else {}
     total_candidates = 0
     contradictions = 0
 
@@ -237,7 +266,12 @@ def build_context(
                     expected_time is not None
                     and item["time"] is not None
                     and item["time"] // resolution != expected_time // resolution
-                ) or (channels and channel and channel not in channels):
+                ) or (
+                    channels
+                    and channel
+                    and channel not in channels
+                    and channel_map.get(channel) not in channels
+                ):
                     contradictions += 1
                     continue
                 if len(anchors) >= max_events:

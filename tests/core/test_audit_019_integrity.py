@@ -185,16 +185,24 @@ def test_partial_memory_timeline_survives_pending_publication_recovery():
     assert [result["status"] for result in run["results"]] == ["partial", "partial"]
 
 
-@pytest.mark.parametrize("kind", ["csv", "xlsx"])
-def test_import_preserves_multiline_headers(tmp_path, kind):
+@pytest.mark.parametrize(
+    ("kind", "line_ending"),
+    [
+        pytest.param("csv", "\n", id="csv-lf"),
+        pytest.param("csv", "\r\n", id="csv-crlf"),
+        pytest.param("xlsx", "\n", id="xlsx"),
+    ],
+)
+def test_import_preserves_multiline_headers(tmp_path, kind, line_ending):
     source = tmp_path / f"source.{kind}"
+    header = f"Status{line_ending}code"
     if kind == "csv":
-        source.write_text('"Status\ncode",Label\n007,Evidence\n', encoding="utf-8")
+        source.write_bytes(f'"{header}",Label{line_ending}007,Evidence{line_ending}'.encode())
     else:
         from openpyxl import Workbook
 
         book = Workbook()
-        book.active.append(["Status\ncode", "Label"])
+        book.active.append([header, "Label"])
         book.active.append(["007", "Evidence"])
         book.save(source)
     case = Case(tmp_path / "analysis.timeline")
@@ -203,7 +211,7 @@ def test_import_preserves_multiline_headers(tmp_path, kind):
             case.import_csv(source)
         else:
             case.import_excel(source, "Sheet")
-        assert case.headers == ["Status\ncode", "Label"]
+        assert case.headers == [header, "Label"]
         assert case.page(View()) == [(1, "007", "Evidence")]
     finally:
         case.close()
