@@ -215,9 +215,7 @@ def build(
                 '<p class="muted"><b>Date du contrôle</b> · ' + _date(coverage["created"]) + "</p>"
             )
         if coverage.get("stale"):
-            parts.append(
-                '<p class="warning">Contrôle de couverture à actualiser.</p>'
-            )
+            parts.append('<p class="warning">Contrôle de couverture à actualiser.</p>')
         if issues:
             parts.append(
                 _table(

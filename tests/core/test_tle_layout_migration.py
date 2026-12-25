@@ -76,8 +76,14 @@ def test_real_forensic_timeline_layout_still_colors_only_the_matching_events(tmp
     with source.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=definition["signature"])
         writer.writeheader()
-        for artifact, reader in [("Event Logs", "Chainsaw"), ("Event Logs", "Hayabusa"), ("Unknown", "Chainsaw")]:
-            writer.writerow({"DateTime": "2026-02-01T10:00:00Z", "ArtifactName": artifact, "Tool": reader})
+        for artifact, reader in [
+            ("Event Logs", "Chainsaw"),
+            ("Event Logs", "Hayabusa"),
+            ("Unknown", "Chainsaw"),
+        ]:
+            writer.writerow(
+                {"DateTime": "2026-02-01T10:00:00Z", "ArtifactName": artifact, "Tool": reader}
+            )
     case = Case(tmp_path / "forensic.timeline")
     try:
         case.import_csv(source)

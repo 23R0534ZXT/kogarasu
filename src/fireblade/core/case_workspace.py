@@ -1122,12 +1122,16 @@ def tag_node(folder, label, kind="custom", tags=(), position=None, node_id=None)
     folded = unicodedata.normalize("NFC", label.casefold())
     slug = re.sub(r"[^a-z0-9]+", "-", folded).strip("-")[:60]
     legacy_id = "custom-" + slug
+
     def change(data):
         nonlocal node_id
         if node_id is None:
             nodes = data["graph"]["nodes"]
             used = next((item for item in nodes if item["id"] == legacy_id), None)
-            if used is not None and unicodedata.normalize("NFC", used["label"].casefold()) == folded:
+            if (
+                used is not None
+                and unicodedata.normalize("NFC", used["label"].casefold()) == folded
+            ):
                 node_id = legacy_id  # Preserve the ID of an existing node with the same label.
             elif used is None and folded == slug and slug:
                 node_id = legacy_id

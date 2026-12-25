@@ -25,7 +25,7 @@ def write_big_log(path, rows=ROWS, columns=WIDE):
             )
 
 
-def test_a_file_larger_than_the_active_budget_is_still_imported(tmp_path):
+def test_a_file_larger_than_the_active_budget_is_still_imported(tmp_path, monkeypatch):
     root = tmp_path / "evidence"
     root.mkdir()
     source = root / "auth.log"
@@ -46,7 +46,16 @@ def test_a_file_larger_than_the_active_budget_is_still_imported(tmp_path):
 
         before = budget()
         assert before <= 64 and size > before * 1024**2
+        scan = case._import_single_pass
+        observed_budgets = []
+
+        def verify_budget(*args, **kwargs):
+            observed_budgets.append(budget())
+            return scan(*args, **kwargs)
+
+        monkeypatch.setattr(case, "_import_single_pass", verify_budget)
         case.import_csv(source)
+        assert observed_budgets == [before]
         assert budget() == before
         assert case.info["rows"] == ROWS
         # Columns are named c0, c1... in file order, so c0 is the timestamp and c1 the first value.

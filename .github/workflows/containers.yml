@@ -62,6 +62,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.promote_revision != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: host-container-release-promotion
+      cancel-in-progress: false
     permissions:
       contents: read
       actions: read
@@ -109,15 +112,12 @@ jobs:
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             digests+=("$digest")
           done
-          for index in "${!images[@]}"; do
-            image="${images[$index]}"
-            digest="${digests[$index]}"
-            target="$registry/$image:$expected"
-            docker buildx imagetools create --prefer-index=false -t "$target" "$registry/$image@$digest"
-            actual=$(docker buildx imagetools inspect "$target" | awk '$1 == "Digest:" {print $2}')
-            [[ "$actual" == "$digest" ]]
-            printf '%s -> %s\n' "$target" "$actual"
-          done
+          host_digest=${digests[0]}
+          driver_digest=${digests[4]}
+          [[ ${digests[1]} == "$host_digest" && ${digests[2]} == "$host_digest" && ${digests[3]} == "$host_digest" ]]
+          [[ ${digests[5]} == "$driver_digest" ]]
+          [[ $(gh release view --json tagName --jq .tagName) == "v$expected" ]]
+          bash scripts/promote_host_images.sh "$registry" "$host_digest" "$driver_digest" "$expected"
 
   host:
     if: github.event_name != 'workflow_dispatch' || (inputs.offline_release == '' && inputs.promote_revision == '')
@@ -253,12 +253,15 @@ jobs:
           out="$RUNNER_TEMP/offline"
           mkdir -p "$out"
           for attempt in {1..30}; do
-            if release=$(gh release view "$TAG" --json assets,isDraft,isImmutable); then break; fi
+            if api_url=$(gh release view "$TAG" --json apiUrl --jq .apiUrl) &&
+               release=$(gh api "$api_url"); then
+              break
+            fi
             sleep 10
           done
-          [[ -n "$release" ]]
+          [[ -n ${release:-} ]]
           if [[ -n "$REVISION" ]]; then
-            if ! jq -e '.isDraft == false and .isImmutable == false' <<< "$release" >/dev/null; then
+            if ! jq -e '.draft == false and (.immutable // false) == false' <<< "$release" >/dev/null; then
               echo "The base release must be published and accept additional assets." >&2
               exit 1
             fi
@@ -312,8 +315,9 @@ jobs:
         run: |
           set -euo pipefail
           asset="$RUNNER_TEMP/offline/$ASSET"
+          api_url=$(gh release view "$TAG" --json apiUrl --jq .apiUrl)
           published_digest() {
-            gh release view "$TAG" --json assets | jq -r --arg name "$1" '.assets[] | select(.name == $name) |
+            gh api "$api_url" | jq -r --arg name "$1" '.assets[] | select(.name == $name) |
               if .state == "uploaded" then .digest // "invalid" else "invalid" end'
           }
           upload() {
@@ -609,7 +613,8 @@ jobs:
           tag="$GITHUB_REF_NAME"
           version=${tag#v}
           package="kogarasu-offline-$tag-linux-amd64.tar.gz"
-          release=$(gh release view "$tag" --json isDraft,assets)
+          api_url=$(gh release view "$tag" --json apiUrl --jq .apiUrl)
+          release=$(gh api "$api_url")
           jq -e --arg package "$package" '.assets as $assets |
             all([$package, ($package + ".sha256")][]; . as $name |
               $assets | any(.name == $name and .state == "uploaded"))' <<< "$release"
@@ -624,8 +629,8 @@ jobs:
               tags+=("${version%.*}" latest)
             fi
           fi
-          bash scripts/promote_host_images.sh "$registry" "$HOST_DIGEST" "$DRIVER_DIGEST" "${tags[@]}"
-          if [[ $(jq -r .isDraft <<< "$release") == true ]]; then
-            gh release edit "$tag" --draft=false --latest="$latest"
+          if [[ $(jq -r .draft <<< "$release") == true ]]; then
+            export PUBLISH_TAG="$tag" PUBLISH_LATEST="$latest"
           fi
+          bash scripts/promote_host_images.sh "$registry" "$HOST_DIGEST" "$DRIVER_DIGEST" "${tags[@]}"
           gh release view "$tag" --json url --jq .url

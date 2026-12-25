@@ -182,7 +182,8 @@ def _render_prompt(pack, limit, style):
     used = sum(len(line) + 1 for line in lines)
     for row in pack.facts:
         values = " ".join(
-            " ".join(value.splitlines()) for value in (row.stamp, row.host, "id=" + row.event_id, row.text)
+            " ".join(value.splitlines())
+            for value in (row.stamp, row.host, "id=" + row.event_id, row.text)
         )
         line = f"[evt {row.number}] {values}"
         if used + len(line) > limit:

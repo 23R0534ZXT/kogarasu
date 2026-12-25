@@ -87,8 +87,13 @@ def test_native_image_sort_filter_tree_then_analyse_preserves_rows_and_provenanc
         page.get_by_role("tab", name="Disk explorer", exact=True).click()
         explorer = page.get_by_role("tabpanel", name="Disk explorer", exact=True)
         explorer.get_by_label("Image on Host", exact=True).fill(str(image))
-        explorer.get_by_role("button", name="Open image", exact=True).click()
-        expect(explorer.locator("#image-entries tr")).to_have_count(6)
+        with page.expect_response(
+            lambda response: response.url.endswith("/disk-images")
+            and response.request.method == "POST"
+        ) as opened:
+            explorer.get_by_role("button", name="Open image", exact=True).click()
+        assert opened.value.ok, opened.value.text()
+        expect(explorer.locator("#image-entries tr")).to_have_count(6, timeout=30000)
         expect(explorer.locator("#image-partition")).to_have_value("1")
 
         _sorted_root(page, explorer, "kind", ["a-small.txt", "m-medium.txt", "z-large.txt"])
@@ -151,17 +156,29 @@ def test_native_image_sort_filter_tree_then_analyse_preserves_rows_and_provenanc
             explorer.get_by_role("link", name="Download case copy", exact=True).click()
         assert Path(downloaded.value.path()).read_bytes() == AUTH
 
+        page.route(
+            "**/api/import-capacity",
+            lambda route: route.fulfill(
+                json={"max_threads": 2, "recommended_threads": 2, "cpu_threads": 2}
+            ),
+        )
         explorer.get_by_role("button", name="Analyse image…", exact=True).click()
         expect(page.locator("#disk-source")).to_have_value(str(image))
         expect(page.locator("#disk-source")).to_have_attribute("readonly", "")
         expect(page.locator("#disk-kind")).to_have_value("image")
         expect(page.locator("#disk-kind")).to_be_disabled()
         threads = page.locator("#disk-threads")
-        if threads.is_enabled():
-            threads.focus()
-            threads.press("Home")
-            expect(threads).to_have_value("1")
-        page.get_by_role("button", name="Start the analysis", exact=True).click()
+        expect(threads).to_be_enabled()
+        expect(threads).to_have_value("2")
+        threads.focus()
+        threads.press("Home")
+        expect(threads).to_have_value("1")
+        with page.expect_request(
+            lambda request: request.url.endswith("/disk-jobs") and request.method == "POST"
+        ) as started:
+            page.get_by_role("button", name="Start the analysis", exact=True).click()
+        assert started.value.post_data_json["parsing_threads"] == 1
+        assert started.value.post_data_json["kind"] == "image"
         expect(page.locator("#status")).to_contain_text("2 analysis(es) added", timeout=30000)
         page.get_by_role("tab", name="Analyses", exact=True).click()
         case_url = f"{server[0]}/api/cases/{identifier}"

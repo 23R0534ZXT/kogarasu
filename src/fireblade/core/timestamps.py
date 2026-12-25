@@ -156,9 +156,7 @@ def _clock_value(value, source_zone, display_zone, separator, *, preserve_format
     if not _WALL.fullmatch(stripped):
         return text  # Calendar-only deadlines and source text keep their meaning.
     try:
-        instant = datetime.fromisoformat(
-            stripped.replace(" UTC", "+00:00").replace("Z", "+00:00")
-        )
+        instant = datetime.fromisoformat(stripped.replace(" UTC", "+00:00").replace("Z", "+00:00"))
         if instant.tzinfo is None:
             fixed = fixed_offset_seconds(source_zone)
             zone = case_zone(source_zone) if fixed is None else timezone(timedelta(seconds=fixed))

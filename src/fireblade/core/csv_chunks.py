@@ -113,7 +113,7 @@ def multiline_header(path, delimiter, skiprows):
         start = stream.tell()
         if stream.readline().count('"') % 2 == 0:
             return None
-        for separator in ((delimiter,) if delimiter else (",", ";", "\t", "|")):
+        for separator in (delimiter,) if delimiter else (",", ";", "\t", "|"):
             stream.seek(start)
             reader = csv.reader(stream, delimiter=separator, strict=True)
             try:

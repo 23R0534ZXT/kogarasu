@@ -37,6 +37,11 @@ def test_version_tags_replace_stale_manifests_only_after_all_sources_match(
     binaries = tmp_path / "bin"
     binaries.mkdir()
     docker = binaries / "docker"
+    gh = binaries / "gh"
+    gh.write_text(
+        "#!/bin/sh\n[ \"$*\" = 'release view --json tagName --jq .tagName' ] || exit 99\nprintf 'v0.16.7\\n'\n"
+    )
+    gh.chmod(0o755)
     docker.write_text(
         f"#!{sys.executable}\n"
         + """import json, os, sys
@@ -51,6 +56,10 @@ if args[:3] == ["buildx", "imagetools", "inspect"]:
     if "--format" in args:
         commit = "b" * 40 if os.environ["TEST_CHANGED_SOURCE"] == "1" and "/kagarasu-host:" in ref else "a" * 40
         print(json.dumps({"config": {"Labels": {"org.opencontainers.image.revision": commit}}}))
+    elif "@" in ref:
+        source, digest = ref.split("@")
+        assert state[source + ":0.16.7-r9"] == digest
+        print("Digest: " + digest)
     else:
         print("Digest: " + state[ref])
 elif args[:3] == ["buildx", "imagetools", "create"]:
@@ -78,6 +87,7 @@ else:
     (tmp_path / "registry.json").write_text(json.dumps(state))
     result = subprocess.run(
         ["bash", "-c", script],
+        cwd=ROOT,
         capture_output=True,
         text=True,
         env={
@@ -116,10 +126,30 @@ else:
             assert actual[ref + ":latest"] == state[ref + ":latest"]
 
 
-@pytest.mark.parametrize("outcome", ["commit", "copy fails", "inspect fails"])
+@pytest.mark.parametrize(
+    "outcome",
+    ["commit", "copy fails", "inspect fails", "publish fails", "publication response lost"],
+)
 def test_qualified_pair_restores_previous_aliases_on_promotion_failure(tmp_path, outcome):
     docker = tmp_path / "docker"
     state_file = tmp_path / "registry.json"
+    gh = tmp_path / "gh"
+    gh.write_text(
+        f"#!{sys.executable}\n"
+        + r"""import json, os, sys
+from pathlib import Path
+data = json.loads(Path(os.environ["TEST_REGISTRY"]).read_text())
+if sys.argv[1:3] == ["release", "edit"]:
+    assert sys.argv[3:] == ["v0.18.4", "--draft=false", "--latest=true"]
+    if data["outcome"] != "commit":
+        sys.exit("release edit request failed")
+else:
+    assert sys.argv[1:] == ["release", "view", "v0.18.4", "--json", "isDraft", "--jq", ".isDraft"]
+    print("false" if data["outcome"] == "publication response lost" else "true")
+""",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
     docker.write_text(
         f"#!{sys.executable}\n"
         + r"""import json, os, sys
@@ -155,25 +185,29 @@ else:
     base = "sha256:" + "0" * 64
     host = "sha256:" + "1" * 64
     driver = "sha256:" + "2" * 64
-    before = {f"{registry}/{image}:latest": base for image in IMAGES}
+    tags = ("0.18.4", "latest")
+    before = {f"{registry}/{image}:{tag}": base for image in IMAGES for tag in tags}
     state_file.write_text(json.dumps({"outcome": outcome, "tags": before, "changes": []}))
     result = subprocess.run(
-        ["bash", str(ROOT / "scripts/promote_host_images.sh"), registry, host, driver, "latest"],
+        ["bash", str(ROOT / "scripts/promote_host_images.sh"), registry, host, driver, *tags],
         env={
             **os.environ,
             "PATH": f"{tmp_path}:{os.environ['PATH']}",
             "TEST_REGISTRY": str(state_file),
+            "PUBLISH_TAG": "v0.18.4",
+            "PUBLISH_LATEST": "true",
         },
         capture_output=True,
         text=True,
         timeout=30,
     )
     after = json.loads(state_file.read_text())
-    if outcome == "commit":
+    if outcome in {"commit", "publication response lost"}:
         assert result.returncode == 0, result.stderr
         assert after["tags"] == {
-            f"{registry}/{image}:latest": driver if image.endswith("driver") else host
+            f"{registry}/{image}:{tag}": driver if image.endswith("driver") else host
             for image in IMAGES
+            for tag in tags
         }
     else:
         assert result.returncode != 0

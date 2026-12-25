@@ -215,7 +215,9 @@ def normalise_sources(root):
         path = Path(item)
         unique.setdefault(Path(os.path.abspath(path)), path)
     folders = {
-        absolute for absolute, path in unique.items() if path.is_dir() and not _directory_alias(path)
+        absolute
+        for absolute, path in unique.items()
+        if path.is_dir() and not _directory_alias(path)
     }
 
     def covered_by_walk(path):

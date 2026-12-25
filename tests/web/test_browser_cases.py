@@ -277,7 +277,9 @@ def test_archive_and_free_the_space_packs_the_case_outside_its_folder_and_restor
     assert page.locator("#body tr[data-row]").count() == ROWS
 
 
-def test_a_case_that_holds_its_originals_is_not_archived_and_the_refusal_is_in_english(page, server):
+def test_a_case_that_holds_its_originals_is_not_archived_and_the_refusal_is_in_english(
+    page, server
+):
     identifier = page.evaluate("state.openCase.id")
     case = f"/api/cases/{identifier}"
     source = server[1] / identifier / "originals" / "inventory.csv"
@@ -285,7 +287,9 @@ def test_a_case_that_holds_its_originals_is_not_archived_and_the_refusal_is_in_e
     content = b"Title,Value\nOriginal evidence,1\n"
     source.write_bytes(content)
     httpx.post(
-        server[0] + case + "/import", json={"source": str(source), "organization": "files"}, timeout=30
+        server[0] + case + "/import",
+        json={"source": str(source), "organization": "files"},
+        timeout=30,
     ).raise_for_status()
     _cases_tab(page)
     _row(page, page.inner_text("#casecombo-label")).click()
@@ -293,7 +297,9 @@ def test_a_case_that_holds_its_originals_is_not_archived_and_the_refusal_is_in_e
     with page.expect_response(server[0] + case + "/archive") as archived:
         page.click('#cases-view [data-act="free-space"]')
     assert archived.value.status == 400
-    page.wait_for_function("document.getElementById('status').innerText.includes('original source is inside the case')")
+    page.wait_for_function(
+        "document.getElementById('status').innerText.includes('original source is inside the case')"
+    )
     assert not _api(server, case).get("storage_archive")
     assert source.read_bytes() == content
 

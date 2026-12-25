@@ -7,10 +7,18 @@ from playwright.sync_api import expect
 def test_stale_coverage_is_labelled_and_its_csv_cannot_be_exported(page):
     page.route(
         "**/coverage?run=false",
-        lambda route: route.fulfill(status=200, json={"report": {
-            "created": "2026-12-01T10:00:00Z", "expected_profile": "observed",
-            "stale": True, "findings": [], "unavailable_destinations": ["Drive"],
-        }}),
+        lambda route: route.fulfill(
+            status=200,
+            json={
+                "report": {
+                    "created": "2026-12-01T10:00:00Z",
+                    "expected_profile": "observed",
+                    "stale": True,
+                    "findings": [],
+                    "unavailable_destinations": ["Drive"],
+                }
+            },
+        ),
     )
     command(page, "coverage-open")
     expect(page.locator("#coverage-note")).to_contain_text("This check is out of date")

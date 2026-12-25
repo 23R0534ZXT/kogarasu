@@ -423,9 +423,7 @@ class CaseTools:
                     else " (%s occurrences)" % item["count"],
                 )
             )
-        first = {
-            key: items[0].get(key, "") for key in ("title", "level", "host", "start")
-        }
+        first = {key: items[0].get(key, "") for key in ("title", "level", "host", "start")}
         first["start"] = str(first["start"] or "")
         return DetectionText("\n".join(lines), first), len(items[:limit])
 

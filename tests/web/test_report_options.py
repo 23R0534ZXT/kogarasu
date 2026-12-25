@@ -174,7 +174,9 @@ def test_the_date_columns_apply_the_recorded_offset_and_keep_the_fraction(tmp_pa
     root.mkdir()
     source = tmp_path / "Alertes Hayabusa.csv"
     stamp = "2026-11-02T10:00:00.1234+05:30"
-    source.write_text(_alerts_text().replace("2026-11-02T10:00:00Z", stamp, 1), encoding="utf-8-sig")
+    source.write_text(
+        _alerts_text().replace("2026-11-02T10:00:00Z", stamp, 1), encoding="utf-8-sig"
+    )
     lib = Library(root)
     try:
         identifier = InvestigationLibrary(root).create("Dates", "", "windows")["id"]
@@ -190,7 +192,11 @@ def test_the_date_columns_apply_the_recorded_offset_and_keep_the_fraction(tmp_pa
             1 + plain["timestamps"][0]
         ]
         custom = lib.rows(
-            identifier, 0, limit=1, date_format="custom", date_pattern="dd/MM/yyyy HH:mm:ss.fffffff zzz"
+            identifier,
+            0,
+            limit=1,
+            date_format="custom",
+            date_pattern="dd/MM/yyyy HH:mm:ss.fffffff zzz",
         )["rows"][0][1 + plain["timestamps"][0]]
         assert iso == "2026-11-02 04:30:00.123400000Z"
         assert iso7 == "2026-11-02 04:30:00.123400000Z"

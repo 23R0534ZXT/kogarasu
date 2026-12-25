@@ -72,3 +72,12 @@ for index in "${!targets[@]}"; do
     copy_manifest "${targets[index]}" "${repositories[index]}" "${wanted[index]}"
     printf '%s -> %s\n' "${targets[index]}" "${wanted[index]}"
 done
+
+if [[ -n ${PUBLISH_TAG:-} ]]; then
+    [[ "$PUBLISH_TAG" == "v$1" && "$PUBLISH_LATEST" =~ ^(true|false)$ ]]
+    if ! gh release edit "$PUBLISH_TAG" --draft=false --latest="$PUBLISH_LATEST"; then
+        # A lost response after a successful publication must not revert live tags.
+        published=$(gh release view "$PUBLISH_TAG" --json isDraft --jq .isDraft)
+        [[ "$published" == false ]]
+    fi
+fi

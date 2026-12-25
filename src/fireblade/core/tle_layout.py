@@ -210,9 +210,7 @@ def read_tle_layout(path, headers):
             raise ValueError(f"Intervalle de groupe non traduit : {interval}")
         if interval not in ("Value", "Default"):
             view.group_intervals[str(index)] = mapping[interval]
-        formats = {
-            prop.text for prop in node.iter("property") if prop.get("name") == "FormatType"
-        }
+        formats = {prop.text for prop in node.iter("property") if prop.get("name") == "FormatType"}
         if "DateTime" in formats and index not in view.timestamp_columns:
             view.timestamp_columns.append(index)
         if "Numeric" in formats:

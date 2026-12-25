@@ -43,7 +43,9 @@ def rows(path, limit_pages=LIMIT_PAGES, limit_lines=LIMIT_LINES):
     path = Path(path)
     try:
         with path.open("rb") as stream:
-            return _stream_rows(stream, reader_class, filesystem_display(path), limit_pages, limit_lines)
+            return _stream_rows(
+                stream, reader_class, filesystem_display(path), limit_pages, limit_lines
+            )
     except OSError as error:
         return [], dict(
             kind="pdf", status="unreadable", pages=0, text_pages=0, warnings=[str(error)]

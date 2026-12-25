@@ -112,7 +112,10 @@ def test_promotion_waits_for_image_pair_update_and_offline_qualification():
     assert promotion["needs"] == ["host", "driver", "offline", "qualify-pair"]
     assert "'refs/tags/v'" in promotion["if"] and "'refs/tags/container/v'" in promotion["if"]
     script = next(step["run"] for step in promotion["steps"] if "run" in step)
-    assert script.rindex("promote_host_images.sh") < script.index("gh release edit")
+    assert script.index('export PUBLISH_TAG="$tag"') < script.rindex("promote_host_images.sh")
+    transaction = (ROOT / "scripts/promote_host_images.sh").read_text(encoding="utf-8")
+    assert transaction.index("trap rollback EXIT") < transaction.index("gh release edit")
+    assert promotion["concurrency"] == containers["jobs"]["promote-version"]["concurrency"]
     pair = containers["jobs"]["qualify-pair"]
     qualification = "\n".join(step.get("run", "") for step in pair["steps"])
     assert (

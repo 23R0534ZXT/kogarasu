@@ -2,6 +2,7 @@
 
 import re
 
+import httpx
 import pytest
 from _audit import column_values, command, headers, pick_import_source, total
 
@@ -68,9 +69,11 @@ def test_the_history_restores_the_state_the_case_was_saved_in(page):
 def test_the_disk_window_walks_a_mounted_folder_and_adds_what_it_reads(page, server):
     base, _root, evidence = server
     case = page.evaluate("state.openCase.id")
-    volume = evidence / case / "volume" / "Windows" / "System32" / "winevt" / "Logs"
+    volume = evidence / case / "volume" / "var" / "log"
     volume.mkdir(parents=True)
-    (volume / "mounted-events.csv").write_text("Time,Host\n2026-11-01T10:00:00Z,PC1\n")
+    (volume / "auth.log").write_text(
+        "2026-11-01T10:00:00Z PC1 sshd[4]: Session opened for analyst\n"
+    )
     before = page.evaluate("state.openCase.analyses.length")
     pick_import_source(page, "disk-open", entry="menu")
     page.fill("#disk-source", str(evidence / case / "volume"))
@@ -80,12 +83,22 @@ def test_the_disk_window_walks_a_mounted_folder_and_adds_what_it_reads(page, ser
         "physical",
     ]
     page.select_option("#disk-kind", "mounted")
-    page.click("#disk-start")
+    with page.expect_response(lambda response: response.url.endswith("/disk-jobs")) as started:
+        page.click("#disk-start")
+    assert started.value.ok, started.value.text()
     page.wait_for_function(
         "count => state.openCase.analyses.length === count + 1", arg=before, timeout=60000
     )
     assert page.locator("#disk-modal").is_hidden()
-    page.wait_for_function("document.getElementById('body').textContent.includes('PC1')")
+    job = started.value.json()["job"]
+    outcome = httpx.get(f"{base}/api/import-jobs/{job}").raise_for_status().json()
+    assert outcome["result"]["analyses_added"] == 1
+    case_url = f"{base}/api/cases/{case}"
+    [latest] = httpx.get(case_url).raise_for_status().json()["analyses"][-1:]
+    rows = (
+        httpx.get(f"{case_url}/analyses/{latest['index']}/rows").raise_for_status().json()["rows"]
+    )
+    assert len(rows) == 1 and "PC1" in rows[0]
 
 
 def test_the_small_windows_close_by_their_own_buttons(page):

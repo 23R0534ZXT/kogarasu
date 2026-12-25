@@ -572,13 +572,18 @@ def test_the_overview_and_the_chart_answer_the_mouse(timeline):
     page.mouse.down()
     page.mouse.move(area["x"] + area["width"] * 0.6, area["y"] + area["height"] * 0.5, steps=6)
     page.mouse.up()
-    page.wait_for_function("!timelineState.loading && timelineState.rangeRecords && timelineState.start !== null")
+    page.wait_for_function(
+        "!timelineState.loading && timelineState.rangeRecords && timelineState.start !== null"
+    )
     assert 0 < _count(page) < 704
     previous_span = page.evaluate("timelineState.payload.histogram.bins")
     # the wheel zooms, a double click fits
     chart.hover()
     page.mouse.wheel(0, -300)
-    page.wait_for_function("span => timelineState.window !== null && timelineState.window[1] - timelineState.window[0] + 1 < span", arg=previous_span)
+    page.wait_for_function(
+        "span => timelineState.window !== null && timelineState.window[1] - timelineState.window[0] + 1 < span",
+        arg=previous_span,
+    )
     chart.dblclick()
     page.wait_for_function(
         "document.getElementById('timeline-window').innerText.includes('whole extent')"

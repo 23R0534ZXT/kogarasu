@@ -503,7 +503,13 @@ def test_memory_waits_for_matching_symbols_and_resumes_the_same_run(server):
     def store(route):
         assert route.request.method == "POST"
         assert route.request.post_data_buffer == contents
-        item = {"id": "symbols", "name": "kernel.json", "os": "windows", "size": len(contents), "sha256": digest}
+        item = {
+            "id": "symbols",
+            "name": "kernel.json",
+            "os": "windows",
+            "size": len(contents),
+            "sha256": digest,
+        }
         memory["symbols"].append(item)
         route.fulfill(json=item)
 
@@ -534,7 +540,9 @@ def test_memory_waits_for_matching_symbols_and_resumes_the_same_run(server):
             {"name": "kernel.json", "mimeType": "application/json", "buffer": contents}
         )
         symbols.get_by_role("button", name="Add symbols", exact=True).click()
-        expect(symbols.get_by_role("table", name="Case memory symbols")).to_contain_text("kernel.json")
+        expect(symbols.get_by_role("table", name="Case memory symbols")).to_contain_text(
+            "kernel.json"
+        )
         symbols.get_by_role("button", name="Close", exact=True).click()
         page.get_by_role("button", name="Resume", exact=True).click()
         expect(page.get_by_text("Symbols loaded.", exact=False)).to_be_visible()

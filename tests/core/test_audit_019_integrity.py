@@ -360,6 +360,28 @@ def test_unprocessed_copy_can_retry_after_an_incomplete_write(tmp_path, monkeypa
     assert (output / source.name).read_bytes() == source.read_bytes()
 
 
+def test_unprocessed_copy_can_publish_on_a_filesystem_without_hard_links(tmp_path, monkeypatch):
+    import errno
+    import os
+
+    from fireblade.core import report_actions
+
+    if os.name == "nt":
+        pytest.skip("Windows publishes by exclusive rename")
+    source = tmp_path / "source.bin"
+    source.write_bytes(b"removable destination")
+    output = tmp_path / "copies"
+    entries = [{"path": str(source), "status": "unsupported"}]
+
+    def unsupported(*_args):
+        raise OSError(errno.ENOTSUP, "No hard-link support")
+
+    monkeypatch.setattr(report_actions.os, "link", unsupported)
+    assert report_actions.copy_unprocessed(entries, output)["copied"]
+    assert (output / source.name).read_bytes() == source.read_bytes()
+    assert report_actions.copy_unprocessed(entries, output)["skipped"]
+
+
 def test_catscale_can_read_its_large_multiline_fields_without_a_process_wide_limit():
     from fireblade.core import catscale
 
