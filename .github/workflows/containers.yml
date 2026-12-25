@@ -83,12 +83,34 @@ jobs:
           python -m scripts.host_release "container/v$REVISION" --container
           expected="${REVISION%-r*}"
           [[ $(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName) == "v$expected" ]]
-          git fetch --depth=1 origin "refs/tags/container/v$REVISION"
+          ref="container/v$REVISION"
+          git fetch --depth=1 origin "refs/tags/$ref"
           source_commit=$(git rev-parse 'FETCH_HEAD^{commit}')
-          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/containers.yml/runs" \
-            -f branch="container/v$REVISION" -f event=push -f status=success \
-            | jq -e --arg sha "$source_commit" '.workflow_runs | any(.head_sha == $sha)'
-          echo "SOURCE_COMMIT=$source_commit" >> "$GITHUB_ENV"
+          run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/containers.yml/runs" \
+            -f branch="$ref" -f head_sha="$source_commit" -f status=success \
+            | jq -er --arg ref "$ref" --arg sha "$source_commit" '.workflow_runs |
+              map(select(.head_branch == $ref and .head_sha == $sha and .conclusion == "success")) |
+              first | [.id, .run_attempt] | @tsv')
+          read -r run_id attempt <<< "$run"
+          [[ "$run_id" =~ ^[0-9]+$ && "$attempt" =~ ^[0-9]+$ ]]
+          # A failed-jobs rerun can reuse qualification from an earlier attempt of this run.
+          receipt_attempt=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" \
+            | jq -ser --argjson attempt "$attempt" '[.[].artifacts[] | select(.expired == false) |
+              .name | capture("^qualified-revision-(?<number>[0-9]+)$") | .number | tonumber |
+              select(. <= $attempt)] | max // empty')
+          receipt="$RUNNER_TEMP/qualified-revision"
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+            --name "qualified-revision-$receipt_attempt" --dir "$receipt"
+          digests=$(jq -er --arg ref "refs/tags/$ref" --arg sha "$source_commit" '
+            select(.ref == $ref and .commit == $sha) | [.host_digest, .driver_digest] |
+            select(all(.[]; type == "string" and test("^sha256:[0-9a-f]{64}$"))) | @tsv' \
+            "$receipt/qualified-revision.json")
+          read -r host_digest driver_digest <<< "$digests"
+          {
+            echo "SOURCE_COMMIT=$source_commit"
+            echo "QUALIFIED_HOST=$host_digest"
+            echo "QUALIFIED_DRIVER=$driver_digest"
+          } >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -102,22 +124,20 @@ jobs:
           registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
           expected="${REVISION%-r*}"
           images=(kogarasu kogarasu-host kagarasu kagarasu-host kogarasu-driver kagarasu-driver)
-          digests=()
           # Validate every source before changing any version tag.
           for image in "${images[@]}"; do
             source="$registry/$image:$REVISION"
-            revision=$(docker buildx imagetools inspect "$source" --format '{{json .Image}}' | jq -er '.config.Labels["org.opencontainers.image.revision"]')
-            [[ "$revision" == "$SOURCE_COMMIT" ]]
+            wanted="$QUALIFIED_HOST"
+            if [[ "$image" == *-driver ]]; then wanted="$QUALIFIED_DRIVER"; fi
             digest=$(docker buildx imagetools inspect "$source" | awk '$1 == "Digest:" {print $2}')
-            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-            digests+=("$digest")
+            [[ "$digest" == "$wanted" ]]
+            revision=$(docker buildx imagetools inspect "$registry/$image@$wanted" --format '{{json .Image}}' | jq -er '.config.Labels["org.opencontainers.image.revision"]')
+            [[ "$revision" == "$SOURCE_COMMIT" ]]
           done
-          host_digest=${digests[0]}
-          driver_digest=${digests[4]}
-          [[ ${digests[1]} == "$host_digest" && ${digests[2]} == "$host_digest" && ${digests[3]} == "$host_digest" ]]
-          [[ ${digests[5]} == "$driver_digest" ]]
           [[ $(gh release view --json tagName --jq .tagName) == "v$expected" ]]
-          bash scripts/promote_host_images.sh "$registry" "$host_digest" "$driver_digest" "$expected"
+          git fetch --depth=1 origin "refs/tags/container/v$REVISION"
+          [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$SOURCE_COMMIT" ]]
+          bash scripts/promote_host_images.sh "$registry" "$QUALIFIED_HOST" "$QUALIFIED_DRIVER" "$expected"
 
   host:
     if: github.event_name != 'workflow_dispatch' || (inputs.offline_release == '' && inputs.promote_revision == '')
@@ -567,6 +587,27 @@ jobs:
           printf 'Name,Value\nPartition,1\n' > "$work/evidence.csv"
           curl -fsS -F "file=@$work/evidence.csv" "http://127.0.0.1:18880/api/cases/$case_id/upload?destination=Partition" >/dev/null
           docker exec --user 10001 kogarasu python -c 'from pathlib import Path; import sys; root=Path("/data/import-destinations") / "Partition" / sys.argv[1]; assert any((root / "collections").glob("*/collection.json")); assert any((root / "evidence").glob("*/evidence.csv")); assert (root.parent.parent / "Invest" / "update-check").read_text() == "preserved"' "$case_id"
+
+      - name: Record the qualified revision digests
+        if: startsWith(github.ref, 'refs/tags/container/v')
+        env:
+          HOST_DIGEST: ${{ needs.host.outputs.digest }}
+          DRIVER_DIGEST: ${{ needs.driver.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse 'HEAD^{commit}')
+          [[ "$HOST_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$DRIVER_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          jq -n --arg ref "$GITHUB_REF" --arg commit "$commit" \
+            --arg host "$HOST_DIGEST" --arg driver "$DRIVER_DIGEST" \
+            '{ref: $ref, commit: $commit, host_digest: $host, driver_digest: $driver}' \
+            > "$RUNNER_TEMP/qualified-revision.json"
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/container/v')
+        with:
+          name: qualified-revision-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualified-revision.json
+          if-no-files-found: error
 
   promote-release:
     name: Promote the qualified Host and Driver and publish the release
