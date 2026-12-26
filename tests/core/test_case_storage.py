@@ -347,3 +347,37 @@ def test_external_staging_and_collection_scratch_do_not_block_verified_release(t
     assert not storage.exists()
     [restored_collection] = restored["collections"]
     assert (Path(restored_collection["path"]) / "records.csv").read_bytes() == b"ID\n1\n"
+
+
+@pytest.mark.parametrize(
+    ("relative", "contents"),
+    [
+        ("workspace.json", b'{"format":'),
+        ("case-extra/workspace.json", b'{"format":"fireblade-workspace","version":1}'),
+        ("collections/demo/collection.fireblade-session", b'{"format":'),
+        ("collections/demo/disk-source.json", b'{"source":'),
+        ("collections/demo/part/collection.json", b"[]"),
+    ],
+)
+def test_invalid_restore_metadata_preserves_local_work_and_prior_archive(
+    tmp_path, relative, contents
+):
+    library, data, _ = prepared(tmp_path)
+    folder = library.folder(data["id"])
+    damaged = folder / relative
+    damaged.parent.mkdir(parents=True, exist_ok=True)
+    if relative.startswith("collections/"):
+        (folder / "collections/demo/collection.json").write_bytes(
+            b'{"format":"fireblade-collection","version":1}'
+        )
+    damaged.write_bytes(contents)
+    target = tmp_path / "cold.fireblade"
+    target.write_bytes(b"previous backup")
+    with pytest.raises(ValueError):
+        archive_and_release(library, data["id"], target)
+    assert target.read_bytes() == b"previous backup"
+    assert library.read(data["id"]) == data
+    assert damaged.read_bytes() == contents
+    assert (folder / "analysis.timeline").is_file()
+    assert library.session_path(data).is_file()
+    assert not list(tmp_path.glob("*.partial"))

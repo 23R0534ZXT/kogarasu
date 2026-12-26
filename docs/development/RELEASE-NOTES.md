@@ -15,10 +15,12 @@ the investigation steps to their controls.
 - **Case integrity.** Host checks the session against its recorded analysis counts.
   Archiving holds both the case and catalogue locks. An unregistered standalone
   analysis or a missing required local collection blocks the operation before
-  local files are removed or an earlier archive is replaced.
+  local files are removed or an earlier archive is replaced. Host checks
+  workspace data and rejects unreadable collection and timeline metadata.
 - **Working in the grid.** Returning to the analysis closes the floating import
   tree so it cannot hide Save note. On narrow screens, scroll within tables to
-  read case metadata, timeline and indicator details.
+  read case metadata, timeline and indicator details. Hayabusa keeps rule
+  names and MITRE references accessible beside the Artifacts panel.
 
 ## Before updating
 

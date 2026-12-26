@@ -714,18 +714,26 @@ def _recovery_files(folder, member_hashes=None):
     return files
 
 
-def _timeline_state_digest(path):
-    """Validate the JSON that import must decode to relocate timeline references."""
-    invalid = "Invalid timeline-state.json in this case."
-    if path.is_symlink() or path.stat().st_size > MAX_MANIFEST:
+def _collection_metadata(path):
+    return (
+        path.name in ("collection.json", "disk-source.json") or path.suffix == ".fireblade-session"
+    )
+
+
+def _metadata_digest(path, *, limit=MAX_MANIFEST, validate=None):
+    """Check the same bytes import must decode, then require them in the ZIP."""
+    invalid = f"Invalid {path.name} in this case."
+    if path.is_symlink() or path.stat().st_size > limit:
         raise ValueError(invalid)
     encoded = path.read_bytes()
     try:
-        timeline = json.loads(encoded.decode("utf-8"))
+        record = json.loads(encoded.decode("utf-8"))
     except ValueError as exc:
         raise ValueError(invalid) from exc
-    if not isinstance(timeline, dict):
+    if not isinstance(record, dict):
         raise ValueError(invalid)
+    if validate:
+        validate(record)
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -1099,13 +1107,8 @@ def export_package(
                                 connection.execute("CHECKPOINT")
                             finally:
                                 connection.close()
-                        if (
-                            name == "collection.json" or name.endswith(".fireblade-session")
-                        ) and path.stat().st_size > MAX_MANIFEST:
-                            raise ValueError(
-                                f"Références de collecte trop volumineuses pour le transport ({MAX_MANIFEST} octets maximum)"
-                            )
-                        add(archive, path, base + "/" + path.relative_to(folder).as_posix())
+                        digest = _metadata_digest(path) if _collection_metadata(path) else None
+                        add(archive, path, base + "/" + path.relative_to(folder).as_posix(), digest)
             from fireblade.core.ioc_results import HuntStore, discover_hunts
 
             saved_hunts, hunt_errors = discover_hunts(hunt_root)
@@ -1140,7 +1143,7 @@ def export_package(
                 add(archive, coverage_last, "coverage-last.json")
             state = library.folder(data["id"]) / "timeline-state.json"
             if state.is_file():
-                add(archive, state, "timeline-state.json", _timeline_state_digest(state))
+                add(archive, state, "timeline-state.json", _metadata_digest(state))
             if include_case_files or include_extra_files:
                 folder = library.folder(data["id"])
                 recovery_files = _recovery_files(folder)
@@ -1165,11 +1168,14 @@ def export_package(
                             f"case-extra/evidence/memory/{source['id']}.data",
                             source["sha256"],
                         )
-                from fireblade.core.case_workspace import FILENAME, path_of
+                from fireblade.core import case_workspace
 
-                workspace = path_of(folder)
+                workspace = case_workspace.path_of(folder)
                 if workspace.is_file():
-                    add(archive, workspace, f"case-extra/{FILENAME}")
+                    digest = _metadata_digest(
+                        workspace, limit=case_workspace.MAX_BYTES, validate=case_workspace.validate
+                    )
+                    add(archive, workspace, f"case-extra/{case_workspace.FILENAME}", digest)
                 assistant = _assistant_scope_folder(folder)
                 if assistant:
                     _read_assistant_scopes(assistant / "scopes.json")
@@ -1516,10 +1522,7 @@ def import_package(library, source, *, max_bytes=None):
                 if (destination / "collections").exists()
                 else []
             ):
-                if (
-                    path.name in ("collection.json", "disk-source.json")
-                    or path.suffix == ".fireblade-session"
-                ):
+                if _collection_metadata(path):
                     if path.stat().st_size > MAX_MANIFEST:
                         raise ValueError("Références de collecte trop volumineuses")
                     from fireblade.core.layout import write_json
