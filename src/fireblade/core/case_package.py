@@ -714,6 +714,36 @@ def _recovery_files(folder, member_hashes=None):
     return files
 
 
+def _timeline_state_digest(path):
+    """Validate the JSON that import must decode to relocate timeline references."""
+    invalid = "Invalid timeline-state.json in this case."
+    if path.is_symlink() or path.stat().st_size > MAX_MANIFEST:
+        raise ValueError(invalid)
+    encoded = path.read_bytes()
+    try:
+        timeline = json.loads(encoded.decode("utf-8"))
+    except ValueError as exc:
+        raise ValueError(invalid) from exc
+    if not isinstance(timeline, dict):
+        raise ValueError(invalid)
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _raise_walk_error(error):
+    # A failed directory scan must not look like an empty directory on release.
+    raise error
+
+
+def _case_entries(root, *, skip=()):
+    for directory, dirs, names in os.walk(root, onerror=_raise_walk_error):
+        folder = Path(directory)
+        dirs[:] = [name for name in dirs if folder / name not in skip]
+        for name in dirs:
+            yield folder / name
+        for name in names:
+            yield folder / name
+
+
 def _restore_recovery_directory(destination):
     root = _recovery_folder(destination)
     target = destination / "recovery"
@@ -755,6 +785,15 @@ def export_package(
     documents.extend(closed_documents)
     if documents:
         _validate_active(active, open_count)
+    # Packing assigns each tab a fresh filename, hiding duplicate source grids.
+    seen = set()
+    for document in documents:
+        path = Path(document.path).resolve()
+        if path in seen:
+            raise ValueError(f"Analyse dupliquée : {path}")
+        seen.add(path)
+        if document.web_display is not None and not isinstance(document.web_display, dict):
+            raise ValueError("Invalid analysis display settings")
     case_folder = library.folder(data["id"]).resolve()
     _assert_memory_removals_finished(case_folder)
     max_bytes = MAX_BYTES if max_bytes is None else max_bytes
@@ -1033,7 +1072,7 @@ def export_package(
                         )
                         if expected and collection_hashes.setdefault(path, expected) != expected:
                             raise ValueError("Conflicting fingerprints for a registered upload")
-                for directory, dirs, names in os.walk(folder, followlinks=False):
+                for directory, dirs, names in os.walk(folder, onerror=_raise_walk_error):
                     check_cancelled()
                     missing.extend(
                         str(Path(directory) / d) for d in dirs if (Path(directory) / d).is_symlink()
@@ -1101,7 +1140,7 @@ def export_package(
                 add(archive, coverage_last, "coverage-last.json")
             state = library.folder(data["id"]) / "timeline-state.json"
             if state.is_file():
-                add(archive, state, "timeline-state.json")
+                add(archive, state, "timeline-state.json", _timeline_state_digest(state))
             if include_case_files or include_extra_files:
                 folder = library.folder(data["id"])
                 recovery_files = _recovery_files(folder)
@@ -1148,7 +1187,7 @@ def export_package(
                 # under case-extra would shadow the real one after an import.
                 already = {Path(document.path).resolve() for document in documents}
                 collection_roots = [Path(entry["path"]).resolve() for entry in data["collections"]]
-                for extra in folder.rglob("*"):
+                for extra in _case_entries(folder):
                     check_cancelled()
                     relative = extra.relative_to(folder)
                     if (
@@ -1174,10 +1213,11 @@ def export_package(
                         if str(resolved) not in mapping:
                             add(archive, extra, "case-extra/" + relative.as_posix())
                         continue
-                    if extra.name in ("case.lock", "case.active.lock", IMPORT_DESTINATIONS_RECORD):
-                        continue
                     if extra.parent == folder and extra.name in (
                         "case.json",
+                        "case.lock",
+                        "case.active.lock",
+                        IMPORT_DESTINATIONS_RECORD,
                         "coverage-state.json",
                         "coverage-last.json",
                         "timeline-state.json",
@@ -1205,17 +1245,29 @@ def export_package(
                             raise ValueError(
                                 "Link in the case evidence directory: " + str(evidence)
                             )
-                        for item in evidence.rglob("*"):
+                        # A missing receipt can hide an entire import, including
+                        # completed grids. Only registered collections were
+                        # packed above with their own scratch-file exclusions.
+                        skip = {*collection_roots, storage / ".upload-staging"}
+                        for item in _case_entries(storage, skip=skip):
                             check_cancelled()
+                            if item.is_symlink() or (
+                                hasattr(item, "is_junction") and item.is_junction()
+                            ):
+                                raise ValueError("Link in the case storage: " + str(item))
+                            if not item.is_file() or str(item) in mapping:
+                                continue
+                            if not item.is_relative_to(evidence):
+                                if required_folders:
+                                    raise ValueError(
+                                        "Fichier externe non enregistré. Espace conservé : "
+                                        + str(item)
+                                    )
+                                continue
                             if _memory_evidence(item.relative_to(storage)):
                                 continue
-                            if item.is_symlink():
-                                raise ValueError(
-                                    "Link in the case evidence directory: " + str(item)
-                                )
-                            if item.is_file() and str(item) not in mapping:
-                                member = _upload_member(item, case_folder, external_folders)
-                                add(archive, item, member)
+                            member = _upload_member(item, case_folder, external_folders)
+                            add(archive, item, member)
             by_member = {item["path"]: item for item in files}
             for source, expected in (required_sources or {}).items():
                 member = mapping.get(str(Path(source).resolve()))
