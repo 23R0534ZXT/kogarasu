@@ -714,11 +714,56 @@ def _recovery_files(folder, member_hashes=None):
     return files
 
 
+def _collection_metadata(path):
+    return (
+        path.name in ("collection.json", "disk-source.json") or path.suffix == ".fireblade-session"
+    )
+
+
+def _metadata_digest(path, *, limit=MAX_MANIFEST, validate=None):
+    """Check the same bytes import must decode, then require them in the ZIP."""
+    invalid = f"Invalid {path.name} in this case."
+    if path.is_symlink() or path.stat().st_size > limit:
+        raise ValueError(invalid)
+    encoded = path.read_bytes()
+    try:
+        record = json.loads(encoded.decode("utf-8"))
+    except ValueError as exc:
+        raise ValueError(invalid) from exc
+    if not isinstance(record, dict):
+        raise ValueError(invalid)
+    if validate:
+        validate(record)
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _raise_walk_error(error):
+    # A failed directory scan must not look like an empty directory on release.
+    raise error
+
+
+def _case_entries(root, *, skip=()):
+    for directory, dirs, names in os.walk(root, onerror=_raise_walk_error):
+        folder = Path(directory)
+        dirs[:] = [name for name in dirs if folder / name not in skip]
+        for name in dirs:
+            yield folder / name
+        for name in names:
+            yield folder / name
+
+
 def _restore_recovery_directory(destination):
     root = _recovery_folder(destination)
     target = destination / "recovery"
     if root is not None and root != target:
         root.rename(target)
+
+
+def _validate_active(active, open_count):
+    if type(active) is not int or not (
+        0 <= active < open_count or (open_count == 0 and active == -1)
+    ):
+        raise ValueError("Onglet actif invalide")
 
 
 def export_package(
@@ -737,6 +782,7 @@ def export_package(
     unregistered_documents=(),
     include_unregistered_evidence=False,
     required_sources=None,
+    required_folders=(),
     max_bytes=None,
     external_folders=(),
 ):
@@ -745,6 +791,17 @@ def export_package(
     documents.extend(unregistered_documents)
     open_count = len(documents)
     documents.extend(closed_documents)
+    if documents:
+        _validate_active(active, open_count)
+    # Packing assigns each tab a fresh filename, hiding duplicate source grids.
+    seen = set()
+    for document in documents:
+        path = Path(document.path).resolve()
+        if path in seen:
+            raise ValueError(f"Analyse dupliquée : {path}")
+        seen.add(path)
+        if document.web_display is not None and not isinstance(document.web_display, dict):
+            raise ValueError("Invalid analysis display settings")
     case_folder = library.folder(data["id"]).resolve()
     _assert_memory_removals_finished(case_folder)
     max_bytes = MAX_BYTES if max_bytes is None else max_bytes
@@ -1023,7 +1080,7 @@ def export_package(
                         )
                         if expected and collection_hashes.setdefault(path, expected) != expected:
                             raise ValueError("Conflicting fingerprints for a registered upload")
-                for directory, dirs, names in os.walk(folder, followlinks=False):
+                for directory, dirs, names in os.walk(folder, onerror=_raise_walk_error):
                     check_cancelled()
                     missing.extend(
                         str(Path(directory) / d) for d in dirs if (Path(directory) / d).is_symlink()
@@ -1050,13 +1107,8 @@ def export_package(
                                 connection.execute("CHECKPOINT")
                             finally:
                                 connection.close()
-                        if (
-                            name == "collection.json" or name.endswith(".fireblade-session")
-                        ) and path.stat().st_size > MAX_MANIFEST:
-                            raise ValueError(
-                                f"Références de collecte trop volumineuses pour le transport ({MAX_MANIFEST} octets maximum)"
-                            )
-                        add(archive, path, base + "/" + path.relative_to(folder).as_posix())
+                        digest = _metadata_digest(path) if _collection_metadata(path) else None
+                        add(archive, path, base + "/" + path.relative_to(folder).as_posix(), digest)
             from fireblade.core.ioc_results import HuntStore, discover_hunts
 
             saved_hunts, hunt_errors = discover_hunts(hunt_root)
@@ -1091,7 +1143,7 @@ def export_package(
                 add(archive, coverage_last, "coverage-last.json")
             state = library.folder(data["id"]) / "timeline-state.json"
             if state.is_file():
-                add(archive, state, "timeline-state.json")
+                add(archive, state, "timeline-state.json", _metadata_digest(state))
             if include_case_files or include_extra_files:
                 folder = library.folder(data["id"])
                 recovery_files = _recovery_files(folder)
@@ -1116,11 +1168,14 @@ def export_package(
                             f"case-extra/evidence/memory/{source['id']}.data",
                             source["sha256"],
                         )
-                from fireblade.core.case_workspace import FILENAME, path_of
+                from fireblade.core import case_workspace
 
-                workspace = path_of(folder)
+                workspace = case_workspace.path_of(folder)
                 if workspace.is_file():
-                    add(archive, workspace, f"case-extra/{FILENAME}")
+                    digest = _metadata_digest(
+                        workspace, limit=case_workspace.MAX_BYTES, validate=case_workspace.validate
+                    )
+                    add(archive, workspace, f"case-extra/{case_workspace.FILENAME}", digest)
                 assistant = _assistant_scope_folder(folder)
                 if assistant:
                     _read_assistant_scopes(assistant / "scopes.json")
@@ -1138,7 +1193,7 @@ def export_package(
                 # under case-extra would shadow the real one after an import.
                 already = {Path(document.path).resolve() for document in documents}
                 collection_roots = [Path(entry["path"]).resolve() for entry in data["collections"]]
-                for extra in folder.rglob("*"):
+                for extra in _case_entries(folder):
                     check_cancelled()
                     relative = extra.relative_to(folder)
                     if (
@@ -1164,24 +1219,28 @@ def export_package(
                         if str(resolved) not in mapping:
                             add(archive, extra, "case-extra/" + relative.as_posix())
                         continue
-                    if extra.name in (
+                    if extra.parent == folder and extra.name in (
                         "case.json",
                         "case.lock",
                         "case.active.lock",
                         IMPORT_DESTINATIONS_RECORD,
+                        "coverage-state.json",
+                        "coverage-last.json",
+                        "timeline-state.json",
                     ):
                         continue
                     if resolved in already or any(
                         root in resolved.parents for root in collection_roots
                     ):
                         continue
-                    if extra.name in (
-                        "coverage-state.json",
-                        "coverage-last.json",
-                        "timeline-state.json",
-                    ):
-                        continue
                     if resolved.suffix.lower() == ".timeline":
+                        # Cold storage removes the case tree. A standalone grid
+                        # absent from its session cannot be silently discarded.
+                        if required_folders and str(resolved) not in mapping:
+                            raise ValueError(
+                                "Analyse non enregistrée dans la session. Espace conservé : "
+                                + str(extra)
+                            )
                         continue
                     if str(resolved) not in mapping:
                         add(archive, extra, "case-extra/" + relative.as_posix())
@@ -1192,17 +1251,29 @@ def export_package(
                             raise ValueError(
                                 "Link in the case evidence directory: " + str(evidence)
                             )
-                        for item in evidence.rglob("*"):
+                        # A missing receipt can hide an entire import, including
+                        # completed grids. Only registered collections were
+                        # packed above with their own scratch-file exclusions.
+                        skip = {*collection_roots, storage / ".upload-staging"}
+                        for item in _case_entries(storage, skip=skip):
                             check_cancelled()
+                            if item.is_symlink() or (
+                                hasattr(item, "is_junction") and item.is_junction()
+                            ):
+                                raise ValueError("Link in the case storage: " + str(item))
+                            if not item.is_file() or str(item) in mapping:
+                                continue
+                            if not item.is_relative_to(evidence):
+                                if required_folders:
+                                    raise ValueError(
+                                        "Fichier externe non enregistré. Espace conservé : "
+                                        + str(item)
+                                    )
+                                continue
                             if _memory_evidence(item.relative_to(storage)):
                                 continue
-                            if item.is_symlink():
-                                raise ValueError(
-                                    "Link in the case evidence directory: " + str(item)
-                                )
-                            if item.is_file() and str(item) not in mapping:
-                                member = _upload_member(item, case_folder, external_folders)
-                                add(archive, item, member)
+                            member = _upload_member(item, case_folder, external_folders)
+                            add(archive, item, member)
             by_member = {item["path"]: item for item in files}
             for source, expected in (required_sources or {}).items():
                 member = mapping.get(str(Path(source).resolve()))
@@ -1238,6 +1309,15 @@ def export_package(
                 for path in missing
                 if Path(path).is_symlink() or str(Path(path).resolve()) not in mapping
             ]
+            # Refuse an incomplete cold archive before it replaces an earlier backup.
+            if any(
+                Path(path).resolve().is_relative_to(local)
+                for path in missing
+                for local in required_folders
+            ):
+                raise ValueError(
+                    "L’archive ne contient pas toutes les sources locales ; espace conservé."
+                )
             manifest = dict(
                 format="fireblade-case-package",
                 version=1,
@@ -1372,11 +1452,8 @@ def import_package(library, source, *, max_bytes=None):
                 raise ValueError("Invalid closed analysis state")
             open_count = sum(not doc.get("closed") for doc in documents)
             active = manifest["active"]
-            if documents and (
-                type(active) is not int
-                or not (0 <= active < open_count or (open_count == 0 and active == -1))
-            ):
-                raise ValueError("Onglet actif invalide")
+            if documents:
+                _validate_active(active, open_count)
             original = manifest.get("case")
             if not isinstance(original, dict) or any(
                 not isinstance(original.get(key), str)
@@ -1445,10 +1522,7 @@ def import_package(library, source, *, max_bytes=None):
                 if (destination / "collections").exists()
                 else []
             ):
-                if (
-                    path.name in ("collection.json", "disk-source.json")
-                    or path.suffix == ".fireblade-session"
-                ):
+                if _collection_metadata(path):
                     if path.stat().st_size > MAX_MANIFEST:
                         raise ValueError("Références de collecte trop volumineuses")
                     from fireblade.core.layout import write_json

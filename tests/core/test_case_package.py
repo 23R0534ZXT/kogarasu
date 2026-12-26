@@ -2,6 +2,7 @@ import hashlib
 import json
 import threading
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -91,6 +92,24 @@ def test_changed_source_refuses_export_and_keeps_previous_archive(tmp_path):
         assert not list(tmp_path.glob("*.partial"))
     finally:
         case.close()
+
+
+@pytest.mark.parametrize("damage", ["duplicate", "display"])
+def test_invalid_snapshot_preserves_the_previous_package(tmp_path, damage):
+    library, data, document, case, _ = prepared(tmp_path)
+    case.close()
+    archive = tmp_path / "case.fireblade"
+    export_package(library, data, [document], 0, archive)
+    previous = archive.read_bytes()
+    closed = []
+    if damage == "duplicate":
+        alias = tmp_path / "cases" / ".." / "analysis.timeline"
+        closed.append(replace(document, path=str(alias)))
+    else:
+        document = replace(document, web_display="invalid")
+    with pytest.raises(ValueError):
+        export_package(library, data, [document], 0, archive, closed_documents=closed)
+    assert archive.read_bytes() == previous
 
 
 def test_portable_package_carries_confirmed_evidence_and_omits_upload_previews(tmp_path):

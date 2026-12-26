@@ -1,3 +1,29 @@
+# Kogarasu Host 0.19 · From logon to evidence
+
+The 60-second film follows the 09:00 sign-in in [demo.csv](../../examples/demo.csv).
+It uses real Chromium captures of a synthetic investigation, animated close-ups,
+12 chapters, English and French captions and an original instrumental generated
+with OpenAI Sound. The capture checks the 80 records, 20 matches, saved note,
+linked observation and the actual downloaded HTML.
+
+From the repository root with the Host and Playwright extras, Chromium, Pillow
+with WOFF2 support and FFmpeg with libx264 installed, run the following.
+
+```bash
+export PYTHONPATH="$PWD/src:$PWD"
+export FIREBLADE_CHROMIUM=/usr/bin/chromium
+python media/demo/scripts/capture_019.py
+python media/demo/scripts/render_019.py --covers
+python media/demo/scripts/render_019.py
+```
+
+The render uses `public/019-score.m4a` and the fonts in `docs/site/fonts`.
+See [publication instructions](../../docs/site/README.md) for the player, captions and MP4.
+The earlier npm compositions below are archived. Their timings and selectors
+correspond to their own releases.
+
+---
+
 # Kogarasu product film — Every trace. One coherent case.
 
 The 0.16.3 product film runs **4:20** at 1920 × 1080, 24 fps; seven chapter markers and English/French subtitles accompany its original instrumental score, **Ink and Signal**. It explores the actual application with synthetic case records. Every interface scene presents explanatory text on the left and the complete fixed, unscaled viewport on the right; focus outlines and recorded pointer movements guide attention without cropping the application. The previous compositions and release assets remain unchanged.
@@ -9,7 +35,7 @@ npm run studio
 KOGARASU_CHROMIUM=/usr/bin/chromium npm run render
 ```
 
-`src/product-film.json` defines the scene timeline; `src/product-focus.json` records normalized focus rectangles; `public/product/` contains the current captures, motion clips and original score. `product_score.py` synthesizes the instrumental without third-party recordings. See `public/product/capture-manifest.json` for attribution and capture details. The render script renders every changing frame at 24 fps and holds verified stationary frames for reading, then encodes a continuous 24 fps movie. The released output is `out/kogarasu-0.16.3-product-film.mp4`. `KogarasuProductPoster` renders the README/site cover. The new `product-player.html`, `product-film.en.vtt` and `product-film.fr.vtt` are copied to `demo/index.html` and the two corresponding subtitle files on GitHub Pages, alongside the rendered MP4; archive links point to their own release assets.
+`src/product-film.json` defines the scene timeline; `src/product-focus.json` records normalized focus rectangles; `public/product/` contains the current captures, motion clips and original score. `product_score.py` synthesizes the instrumental without third-party recordings. See `public/product/capture-manifest.json` for attribution and capture details. The render script renders every changing frame at 24 fps and holds verified stationary frames for reading, then encodes a continuous 24 fps movie. The released output is `out/kogarasu-0.16.3-product-film.mp4`. `KogarasuProductPoster` renders the README/site cover. The archived renderer writes its English and French VTT files beside its MP4 under `out/`. This keeps the 0.19 player and caption files intact.
 
 ---
 

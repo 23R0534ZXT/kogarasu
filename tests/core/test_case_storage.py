@@ -178,3 +178,206 @@ def test_archive_cannot_be_saved_inside_removed_case(tmp_path):
         archive_and_release(
             library, data["id"], library.folder(data["id"]) / "backup.fireblade-case"
         )
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [None, "pending.timeline", "collections/import-pending/analyses/pending.duckdb"],
+    ids=["local", "external", "external-without-receipt"],
+)
+def test_release_cannot_discard_an_unregistered_standalone_analysis(tmp_path, relative):
+    library, data, source = prepared(tmp_path)
+    folder = library.folder(data["id"])
+    storage = tmp_path / "external"
+    external = (("External", storage),) if relative else ()
+    standalone = storage / relative if relative else folder / "pending.timeline"
+    standalone.parent.mkdir(parents=True, exist_ok=True)
+    case = Case(standalone)
+    try:
+        case.import_csv(source)
+        case.bookmark(1, "Pending case registration")
+    finally:
+        case.close()
+
+    target = tmp_path / "cold.fireblade"
+    target.write_bytes(b"older backup")
+    with pytest.raises(ValueError, match=standalone.name):
+        archive_and_release(library, data["id"], target, external_folders=external)
+    assert target.read_bytes() == b"older backup"
+    assert library.read(data["id"]) == data
+    reopened = Case(standalone, read_only=True)
+    try:
+        assert reopened.bookmarks() == {1: "Pending case registration"}
+    finally:
+        reopened.close()
+
+
+def test_release_preserves_manual_files_named_like_case_metadata(tmp_path):
+    library, data, _ = prepared(tmp_path)
+    notes = library.folder(data["id"]) / "manual"
+    notes.mkdir()
+    names = (
+        "case.json",
+        "coverage-state.json",
+        "case.lock",
+        "case.active.lock",
+        ".import-destinations.json",
+    )
+    for name in names:
+        (notes / name).write_bytes(b"original notes")
+    archive_and_release(library, data["id"], tmp_path / "cold.fireblade")
+    restored = restore_archive(library, data["id"])["case"]
+    received = library.folder(restored["id"]) / "case-extra" / "manual"
+    assert {p.name: p.read_bytes() for p in received.iterdir()} == dict.fromkeys(
+        names, b"original notes"
+    )
+
+
+@pytest.mark.parametrize("contents", [b'{"checked":', b"[]"])
+def test_incomplete_timeline_state_preserves_the_case_and_previous_backup(tmp_path, contents):
+    library, data, _ = prepared(tmp_path)
+    folder = library.folder(data["id"])
+    state = folder / "timeline-state.json"
+    state.write_bytes(contents)
+    target = tmp_path / "cold.fireblade"
+    target.write_bytes(b"previous backup")
+    with pytest.raises(ValueError):
+        archive_and_release(library, data["id"], target)
+    assert target.read_bytes() == b"previous backup"
+    assert library.read(data["id"]) == data
+    assert state.read_bytes() == contents
+    assert (folder / "analysis.timeline").is_file()
+    assert library.session_path(data).is_file()
+
+
+def test_release_cannot_race_a_catalogue_write(tmp_path):
+    library, data, _ = prepared(tmp_path)
+    folder = library.folder(data["id"])
+    other = InvestigationLibrary(library.root)
+    archive = tmp_path / "cold.fireblade"
+    with other.lock(data["id"]), pytest.raises(ValueError):
+        archive_and_release(library, data["id"], archive)
+    assert not archive.exists() and library.read(data["id"]) == data
+    assert (folder / "analysis.timeline").is_file()
+
+
+def test_missing_local_collection_cannot_replace_the_previous_backup(tmp_path):
+    library, data, _ = prepared(tmp_path)
+    folder = library.folder(data["id"])
+    collection = folder / "collections" / "offline"
+    data = library.record_collections(
+        data["id"], [{"path": str(collection), "name": "Offline"}], data["revision"]
+    )
+    target = tmp_path / "cold.fireblade"
+    target.write_bytes(b"previous backup")
+    with pytest.raises(ValueError):
+        archive_and_release(library, data["id"], target)
+    assert target.read_bytes() == b"previous backup"
+    assert library.read(data["id"]) == data and (folder / "analysis.timeline").is_file()
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_unreadable_directory_cannot_hide_work_from_cold_storage(tmp_path, monkeypatch, external):
+    import os
+
+    library, data, _ = prepared(tmp_path)
+    folder = library.folder(data["id"])
+    storage = tmp_path / "external" if external else folder
+    pending = storage / "evidence" / "pending"
+    pending.mkdir(parents=True)
+    evidence = pending / "preview.csv"
+    evidence.write_bytes(b"ID\npreview only\n")
+    target = tmp_path / "cold.fireblade"
+    target.write_bytes(b"previous backup")
+    scan = os.scandir
+
+    def inaccessible(path):
+        if not isinstance(path, int) and Path(path) == pending:
+            raise PermissionError("unreadable pending evidence")
+        return scan(path)
+
+    monkeypatch.setattr(os, "scandir", inaccessible)
+    with pytest.raises(PermissionError, match="unreadable pending evidence"):
+        archive_and_release(
+            library,
+            data["id"],
+            target,
+            external_folders=(("External", storage),) if external else (),
+        )
+    assert target.read_bytes() == b"previous backup"
+    assert library.read(data["id"]) == data
+    assert evidence.read_bytes() == b"ID\npreview only\n"
+
+
+def test_unmanaged_external_notes_are_not_removed_with_the_import_area(tmp_path):
+    library, data, _ = prepared(tmp_path)
+    storage = tmp_path / "external"
+    notes = storage / "manual" / "notes.txt"
+    notes.parent.mkdir(parents=True)
+    notes.write_bytes(b"manual notes")
+    target = tmp_path / "cold.fireblade"
+    target.write_bytes(b"previous backup")
+    with pytest.raises(ValueError, match="notes.txt"):
+        archive_and_release(library, data["id"], target, external_folders=(("External", storage),))
+    assert target.read_bytes() == b"previous backup"
+    assert library.read(data["id"]) == data
+    assert notes.read_bytes() == b"manual notes"
+
+
+def test_external_staging_and_collection_scratch_do_not_block_verified_release(tmp_path):
+    library, data, _ = prepared(tmp_path)
+    storage = tmp_path / "external"
+    collection = storage / "collections" / "registered"
+    collection.mkdir(parents=True)
+    (collection / "collection.json").write_bytes(b'{"format":"fireblade-collection"}')
+    (collection / "records.csv").write_bytes(b"ID\n1\n")
+    for scratch in (storage / ".upload-staging" / "preview", collection / "db.tmp" / "cache"):
+        scratch.parent.mkdir()
+        scratch.write_bytes(b"scratch")
+    (collection / "case.lock").touch()
+    target = tmp_path / "cold.fireblade"
+    archive_and_release(
+        library,
+        data["id"],
+        target,
+        external_folders=(("External", storage),),
+        extra_collections=({"path": str(collection), "name": "Registered"},),
+    )
+    restored = restore_archive(library, data["id"])["case"]
+    assert not storage.exists()
+    [restored_collection] = restored["collections"]
+    assert (Path(restored_collection["path"]) / "records.csv").read_bytes() == b"ID\n1\n"
+
+
+@pytest.mark.parametrize(
+    ("relative", "contents"),
+    [
+        ("workspace.json", b'{"format":'),
+        ("case-extra/workspace.json", b'{"format":"fireblade-workspace","version":1}'),
+        ("collections/demo/collection.fireblade-session", b'{"format":'),
+        ("collections/demo/disk-source.json", b'{"source":'),
+        ("collections/demo/part/collection.json", b"[]"),
+    ],
+)
+def test_invalid_restore_metadata_preserves_local_work_and_prior_archive(
+    tmp_path, relative, contents
+):
+    library, data, _ = prepared(tmp_path)
+    folder = library.folder(data["id"])
+    damaged = folder / relative
+    damaged.parent.mkdir(parents=True, exist_ok=True)
+    if relative.startswith("collections/"):
+        (folder / "collections/demo/collection.json").write_bytes(
+            b'{"format":"fireblade-collection","version":1}'
+        )
+    damaged.write_bytes(contents)
+    target = tmp_path / "cold.fireblade"
+    target.write_bytes(b"previous backup")
+    with pytest.raises(ValueError):
+        archive_and_release(library, data["id"], target)
+    assert target.read_bytes() == b"previous backup"
+    assert library.read(data["id"]) == data
+    assert damaged.read_bytes() == contents
+    assert (folder / "analysis.timeline").is_file()
+    assert library.session_path(data).is_file()
+    assert not list(tmp_path.glob("*.partial"))

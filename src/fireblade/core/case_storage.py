@@ -12,7 +12,7 @@ from fireblade.core.case_package import (
     export_package,
     import_package,
 )
-from fireblade.core.investigations import now
+from fireblade.core.investigations import now, session_counts_match
 from fireblade.core.layout import write_json
 from fireblade.core.sessions import read_session
 
@@ -47,7 +47,9 @@ def archive_and_release(
         for item in records
     ):
         raise ValueError("Cette destination contient déjà une archive de case à conserver.")
-    with library.lease(identifier):
+    # The active-case lease and catalogue writes use separate OS locks.
+    # Keep both until the archived record and local cleanup are complete.
+    with library.lease(identifier), library.lock(identifier):
         data = library.read(identifier)
         if data.get("storage_archive"):
             raise ValueError("Ce case est déjà conservé en archive.")
@@ -136,6 +138,8 @@ def archive_and_release(
         documents, active, closed = (
             read_session(session, with_closed=True) if session else ([], -1, [])
         )
+        if not session_counts_match(data, documents, closed):
+            raise ValueError("Nombre d’analyses incohérent dans la session. Espace conservé.")
         collections = [Path(entry["path"]).resolve() for entry in data["collections"]]
         for document in (*documents, *closed):
             local_source(
@@ -156,17 +160,10 @@ def archive_and_release(
             closed_documents=closed,
             include_unregistered_evidence=True,
             required_sources=required_sources,
+            required_folders=local_folders,
             max_bytes=4 * 1024**4,
             external_folders=external_folders,
         )
-        if any(
-            Path(path).resolve().is_relative_to(local)
-            for path in result["missing_sources"]
-            for local in local_folders
-        ):
-            raise ValueError(
-                "L’archive ne contient pas toutes les sources locales ; espace conservé."
-            )
         # export_package reads back every SHA-256 and ZIP CRC before publishing.
         with target.open("rb") as stream:
             archive_hash = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -199,7 +196,7 @@ def archive_and_release(
             )
             shutil.rmtree(storage)
         for path in folder.iterdir():
-            if path.name in ("case.json", "case.active.lock"):
+            if path.name in ("case.json", "case.lock", "case.active.lock"):
                 continue
             if path.is_symlink():
                 path.unlink()

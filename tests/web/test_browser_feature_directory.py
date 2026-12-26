@@ -77,8 +77,17 @@ def test_public_directory_at_project_prefix_filters_and_reflows(browser, tmp_pat
         try:
             page = browser.new_page(viewport={"width": 1280, "height": 900})
             page.goto(f"http://127.0.0.1:{site.server_port}/kogarasu/")
+            film = page.get_by_role("region", name="From logon to evidence")
+            expect(film.get_by_role("link", name="Watch the film")).to_have_attribute(
+                "href", "demo/"
+            )
+            with page.expect_download() as downloaded:
+                film.get_by_role("link", name="Download demo.csv").click()
+            assert downloaded.value.suggested_filename == "demo.csv"
+            assert downloaded.value.path().read_bytes() == (ROOT / "examples/demo.csv").read_bytes()
             gallery = page.get_by_role("group", name="Workspace screenshots")
             full_size = page.get_by_role("link", name="Open full-size workspace screenshot")
+            caption_link = page.get_by_role("link", name="Full size", exact=True)
             for name, filename in (
                 ("Timeline", "timeline.webp"),
                 ("Process lineage", "lineage.webp"),
@@ -94,9 +103,12 @@ def test_public_directory_at_project_prefix_filters_and_reflows(browser, tmp_pat
                     "async image => { await image.decode(); return image.naturalWidth > 0; }"
                 )
                 expect(full_size).to_have_attribute("href", f"site-assets/{filename}")
+                expect(caption_link).to_have_attribute("href", f"site-assets/{filename}")
                 assert full_size.get_attribute("href") == image.get_attribute("src")
             page.get_by_role("link", name="Explore features").click()
+            assert page.url.endswith("/kogarasu/#features")
             directory = page.get_by_role("region", name="Feature directory")
+            expect(directory.get_by_role("searchbox")).to_be_focused()
             search(directory, "signet", "Case bookmarks")
             directory.get_by_label("Group by").select_option("purpose")
             search(directory, "empreinte", "SHA-256")

@@ -50,6 +50,13 @@ class UnknownCase(FileNotFoundError, ValueError):
     """
 
 
+def session_counts_match(data, opened, closed=None):
+    """A session can be valid JSON and still omit a registered analysis."""
+    return len(opened) == data["analysis_count"] and (
+        closed is None or len(closed) == data.get("closed_analysis_count", 0)
+    )
+
+
 class InvestigationLibrary:
     def __init__(self, root):
         self.root = Path(root).resolve()
@@ -84,6 +91,8 @@ class InvestigationLibrary:
 
     @staticmethod
     def validate(data):
+        if not isinstance(data, dict):
+            raise ValueError("Fiche de case invalide")
         archive = data.get("storage_archive")
         if archive is not None:
             if (
@@ -352,13 +361,17 @@ class InvestigationLibrary:
     def session_path(self, data):
         return self.folder(data["id"]) / data["session"] if data["session"] else None
 
-    def history(self, identifier):
+    def history(self, identifier, *, require_readable=False):
         """Validated manifests, newest first. Never load analysis databases."""
         folder = self.folder(identifier) / "History"
         if not folder.exists() or folder.is_symlink():
             return []
         result = []
-        for path in folder.glob("*.json"):
+        # Path.glob can suppress directory read errors. Pruning must see them.
+        paths = folder.iterdir() if require_readable else folder.glob("*.json")
+        for path in paths:
+            if path.suffix != ".json":
+                continue
             try:
                 if path.is_symlink() or path.stat().st_size > 256 * 1024:
                     continue
@@ -372,7 +385,10 @@ class InvestigationLibrary:
                 ):
                     continue
                 result.append(data)
-            except (OSError, ValueError, KeyError, TypeError):
+            except OSError:
+                if require_readable:
+                    raise
+            except (ValueError, KeyError, TypeError):
                 continue
         return sorted(result, key=lambda item: (item["updated"], item["revision"]), reverse=True)
 
@@ -388,7 +404,9 @@ class InvestigationLibrary:
                 raise ValueError("Version de récupération introuvable")
             session = self.session_path(previous)
             if session:
-                read_session(session, with_closed=True)  # Validate all referenced analyses.
+                opened, _, closed = read_session(session, with_closed=True)
+                if not session_counts_match(previous, opened, closed):
+                    raise ValueError("Nombre d’analyses incohérent dans la session enregistrée.")
             try:
                 current = self.read(identifier)
             except (OSError, ValueError, TypeError, KeyError):
@@ -407,21 +425,29 @@ class InvestigationLibrary:
                 history_path.unlink(missing_ok=True)
                 raise
             try:
-                self.prune_history(identifier)
+                self.prune_history(identifier, None, restored["revision"])
             except OSError:
                 pass  # Cleanup cannot turn a committed restore into a failure.
             return restored
 
-    def prune_history(self, identifier, previous=None):
+    def prune_history(self, identifier, previous=None, current_revision=None):
         folder = self.folder(identifier)
-        histories = self.history(identifier)
+        if current_revision is None:
+            current_revision = self.read(identifier)["revision"]
+        # A partial scan cannot establish which sessions are unreferenced.
+        histories = self.history(identifier, require_readable=True)
+        # The clock may have moved backwards since the previous process ran.
+        # Always keep the committed revision within the retention limit.
+        histories.sort(key=lambda item: item["revision"] != current_revision)
+        if not histories or histories[0]["revision"] != current_revision:
+            return
+        retained = {item["session"] for item in histories[:HISTORY_LIMIT]}
+        retained.add(previous)
         for old in histories[HISTORY_LIMIT:]:
             try:
                 (folder / "History" / (old["revision"] + ".json")).unlink()
             except OSError:
-                pass
-        retained = {item["session"] for item in histories[:HISTORY_LIMIT]}
-        retained.add(previous)
+                retained.add(old["session"])
         for old in folder.glob("session-*.fireblade-session"):
             if old.name not in retained:
                 try:
@@ -481,7 +507,7 @@ class InvestigationLibrary:
                     history_path.unlink(missing_ok=True)
                 raise
             try:
-                self.prune_history(identifier, previous)
+                self.prune_history(identifier, previous, data["revision"])
             except OSError:
                 pass  # The new case/session are already safely committed.
             return data

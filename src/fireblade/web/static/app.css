@@ -368,6 +368,9 @@ thead th.sorted{background:var(--head-sorted)}
   .column-sort .sort{position:static}
 }
 thead th .grip{position:absolute;right:0;top:0;width:4px;height:100%;cursor:col-resize}
+/* The fixed columns need 400px before File and Reason get any room.
+   A manual column resize sets the table width directly. */
+#imports-table{width:max(100%,820px)}
 #imports-table th{padding-right:12px}
 .import-column-grip{position:absolute;inset:0 0 0 auto;width:10px;cursor:col-resize;touch-action:none;user-select:none}
 .import-column-grip::after{content:"";position:absolute;right:2px;top:20%;bottom:20%;border-right:2px dotted var(--header-sep)}
@@ -433,6 +436,7 @@ tbody tr.sel td .cb{border-color:var(--accent-dark)}
 /* cases table */
 .caseswrap{flex:1;min-height:0;margin:4px 6px;border:1px solid var(--border);background:var(--base);display:flex;flex-direction:column;overflow:auto}
 .caseswrap table{font-size:11px}
+#cases-view .caseswrap table{min-width:1040px}
 .caseswrap tbody tr{cursor:default}
 .caseswrap tbody tr.sel td{background:var(--sel)}
 .caseswrap td{height:22px;padding:2px 6px;border-right:1px solid var(--grid-line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -454,6 +458,7 @@ tbody tr.sel td .cb{border-color:var(--accent-dark)}
 .dialog{background:var(--window);border:1px solid var(--menu-border);border-radius:5px;box-shadow:0 10px 32px rgba(0,0,0,.26);min-width:min(var(--dialog-width,340px),calc(100% - 16px));max-width:calc(100% - 16px);padding:0}
 .dialog h3{margin:0;padding:8px 12px;font-size:13px;font-weight:650;background:var(--header);border-bottom:1px solid var(--border)}
 .dialog .body{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.dialog .summary-table{table-layout:auto}
 #feedback-intro .dialog{--dialog-width:470px;width:min(470px,calc(100vw - 16px));border-radius:2px}
 #feedback-intro .body{line-height:1.55}
 #feedback-intro p{margin:0}
@@ -607,10 +612,15 @@ body.dropping{outline:2px dashed var(--accent);outline-offset:-6px}
 .timeline-legend{display:flex;gap:4px 14px;padding:2px 8px;font-size:11px;flex-wrap:wrap;max-height:64px;overflow-y:auto}
 .timeline-legend .chip,#finding-counts .chip{display:flex;align-items:center;gap:5px}
 .timeline-legend .swatch,#finding-counts .swatch{width:10px;height:10px;border:1px solid #999;display:inline-block}
-#finding-counts{display:flex;align-items:center;gap:14px;flex:1}
+#hayabusa-view{overflow-y:auto}
+#finding-counts{display:flex;align-items:center;gap:4px 14px;flex:1;flex-wrap:wrap}
 #finding-pager:not([hidden]){display:flex;align-items:center;gap:6px;white-space:nowrap}
-#finding-map-box{min-height:0}
-#finding-map{display:block}
+#finding-table{min-height:96px}
+/* Fixed columns use 866px and Rule takes 26%. Leave room for MITRE too. */
+#finding-table table{min-width:1300px}
+/* Keep the dial and its markers inside the map in short panes. */
+#finding-map-box{min-height:320px;overflow-x:auto}
+#finding-map{display:block;min-width:540px}
 .timeline-hist{display:flex;align-items:flex-end;gap:1px;height:66px;margin:2px 6px 4px;
   border:1px solid var(--border);background:var(--base);padding:2px}
 .timeline-hist .bar{flex:1;min-width:1px;display:flex;flex-direction:column;justify-content:flex-end;
@@ -712,6 +722,8 @@ body.dropping{outline:2px dashed var(--accent);outline-offset:-6px}
 /* The bookmark cell stays on the left, so a column pinned on the left starts
    after it instead of sliding under it. */
 thead th:first-child{position:sticky;left:0;z-index:5;background:var(--header)}
+/* These tables scroll the first data column with the rest of the row. */
+:is(.caseswrap,.summary-table,#ioc-view,#imports-table,#finding-table,.disk-entries,#actions-view .gridwrap) thead th:first-child{left:auto}
 thead th[data-bookmark-group]{cursor:grab;text-align:center}
 .colfilter th:first-child{position:sticky;left:0;z-index:5;background:var(--header)}
 tbody td.markcell{position:sticky;left:0;z-index:2;background:var(--window)}
@@ -1054,6 +1066,10 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 
 /* Let a short indicator list give its unused space to the evidence details. */
 .ioc-summary-grid{flex:0 1 auto;max-height:34%;min-height:48px}
+/* Leave room for Details and Excerpt after the fixed and percentage columns.
+   The surrounding grid scrolls horizontally on small screens. */
+.ioc-summary-grid table{min-width:880px}
+#ioc-view table:has(#ioc-match-cols:not([hidden])){min-width:1280px}
 #ioc-match-head th.pinned-right,#ioc-rows td.pinned-right{position:sticky;right:0}
 #ioc-rows [data-ioc-open]{margin:1px 0;white-space:nowrap}
 
@@ -1061,6 +1077,7 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .investigation-view > .gridwrap { flex: 1; min-height: 12rem; }
 .investigation-view details { padding: .65rem; max-height: 35%; overflow: auto; }
 .investigation-view .filterbar { flex-wrap: wrap; }
+#tracking-log-table table {min-width:930px;}
 #tracking-rows [data-edit-observation] {white-space:normal;text-align:start;overflow-wrap:anywhere;}
 #tracking-rows td:nth-child(3) {white-space:normal;}
 .observation-context {border:1px solid var(--border-soft);padding:5px 8px;overflow-wrap:anywhere;}
@@ -1278,7 +1295,7 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 #timeline-filter-chips .gchip { background: var(--base); }
 #timeline-view [hidden] { display: none; }
 #timeline-body { overflow-anchor: none; }
-#timeline-body:has(#timeline-sort-head:not([hidden])) table { min-width: 650px; }
+#timeline-body:has(#timeline-sort-head:not([hidden])) table { min-width: 820px; }
 #timeline-body tbody tr.grid-spacer td { background: var(--base); border: 0; padding: 0; }
 #timeline-table-head { position: sticky; top: 0; z-index: 2; }
 #timeline-table-head th { position: static; }

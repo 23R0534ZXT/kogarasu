@@ -1,3 +1,39 @@
+# Kogarasu 0.19.0 — From a source record to a client report
+
+Kogarasu Host 0.19 brings Windows artifacts, Linux logs, disk images and memory
+captures into a local investigation. Start with the [one-minute film](https://23r0534zxt.github.io/kogarasu/demo/)
+and [sample CSV](https://github.com/23R0534ZXT/kogarasu/blob/v0.19.0/examples/demo.csv).
+Find the 09:00 sign-in, bookmark it and follow its citation into an HTML report.
+The [feature directory](https://23r0534zxt.github.io/kogarasu/#features) links
+the investigation steps to their controls.
+
+## What changed since 0.18.4
+
+- **Session recovery.** History cleanup protects the committed revision when
+  the clock moves backwards, a history entry cannot be read or an old revision
+  cannot be removed.
+- **Case integrity.** Host checks the session against its recorded analysis counts.
+  Archiving holds both the case and catalogue locks. An unregistered standalone
+  analysis or a missing required local collection blocks the operation before
+  local files are removed or an earlier archive is replaced. Host checks
+  workspace data and rejects unreadable collection and timeline metadata.
+- **Working in the grid.** Returning to the analysis closes the floating import
+  tree so it cannot hide Save note. On narrow screens, scroll within tables to
+  read case metadata, timeline and indicator details. Hayabusa keeps rule
+  names and MITRE references accessible beside the Artifacts panel.
+- **Report studio.** Tab and Shift+Tab now move between controls in the active
+  dialog without selecting commands in the workspace behind it.
+
+## Before updating
+
+Keep a separate backup of your cases and external evidence. Reuse your existing
+mounts and keep Host bound to loopback. If Host reports an incomplete session,
+preserve the case folder and check recovery history and mounted sources before
+retrying. The Host and Driver images target Linux/amd64. The browser interface
+is in English and client reports support English and French.
+
+[Upgrade instructions](https://github.com/23R0534ZXT/kogarasu/blob/v0.19.0/README.md#operate-the-container) · [Qualification record and limitations](https://github.com/23R0534ZXT/kogarasu/blob/v0.19.0/docs/validation/reports/0.19.0.md)
+
 # Kogarasu 0.18.4 — Evidence integrity and release qualification
 
 TAR.GZ imports retain the complete members read before an expansion limit. Wide CSV imports

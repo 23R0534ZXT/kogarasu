@@ -37,6 +37,12 @@ def test_prepare_review_edit_and_export_steps_use_the_case_snapshot(server):
     case = make_case(server, name, "Host,Record\nLAB,One\n")
     with browser_page(server[0], name, width=1600, height=1000) as page:
         open_studio(page)
+        page.keyboard.press("Tab")
+        expect(page.locator("#draft-close")).to_be_focused()
+        page.keyboard.press("Shift+Tab")
+        expect(
+            page.get_by_role("dialog", name="Client report studio").locator(":focus")
+        ).to_have_count(1)
         create_reviewed_draft(page, title)
         expect(page.locator("#draft-studio-title")).to_have_text("Client report studio")
         expect(page.locator("#draft-review-metrics")).to_contain_text("1")

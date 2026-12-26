@@ -13,6 +13,7 @@ DEMO = ROOT / "media" / "demo"
 
 
 def test_product_film_has_all_current_shots_and_exact_chapter_timing():
+    """Preserve the complete 0.16.3 product composition linked from the archive."""
     chapters = json.loads((DEMO / "src/product-film.json").read_text())
     starts = []
     total = 0
@@ -34,18 +35,37 @@ def test_product_film_has_all_current_shots_and_exact_chapter_timing():
     assert total == 260
     assert {"source-clock", "graph-library", "report-editor", "roadmap", "feature-search"} <= ids
     assert (assets / "product-score.mp3").stat().st_size > 1_000_000
-    player = (DEMO / "product-player.html").read_text()
-    assert [int(x) for x in re.findall(r'data-time="(\d+)"', player)] == starts
-    vtt = (DEMO / "product-film.en.vtt").read_text()
-    assert vtt.startswith("WEBVTT\n") and vtt.count(" --> ") == len(ids)
-    assert "00:04:20.000" in vtt
     french = json.loads((DEMO / "src/product-captions-fr.json").read_text())
-    french_vtt = (DEMO / "product-film.fr.vtt").read_text()
     assert set(french) == ids
-    assert re.findall(r"^.* --> .*$", vtt, flags=re.M) == re.findall(
-        r"^.* --> .*$", french_vtt, flags=re.M
+    assert "kogarasu-0.16.3-product-film.mp4" in (DEMO / "product-player.html").read_text(
+        encoding="utf-8"
     )
-    assert 'srclang="fr"' in player and 'srclang="en"' in player
+
+
+def test_current_player_and_both_caption_tracks_match_the_renderer(tmp_path, monkeypatch):
+    from media.demo.scripts import render_019
+
+    monkeypatch.setattr(render_019, "DEMO", tmp_path)
+    monkeypatch.setattr(render_019, "OUT", tmp_path)
+    render_019.tracks()
+    player = (DEMO / "product-player.html").read_text(encoding="utf-8")
+    starts = [scene[0] for scene in render_019.SCENES]
+    assert starts == [0, 5, 10, 15, 20, 26, 31, 35, 40, 45, 51, 55]
+    assert [int(x) for x in re.findall(r'data-time="(\d+)"', player)] == starts
+    assert (DEMO / "public/019-score.m4a").stat().st_size > 1_000_000
+    chapter_data = (tmp_path / "019.ffmetadata").read_text(encoding="utf-8")
+    assert re.findall(r"^END=(\d+)$", chapter_data, re.M) == [
+        str(stop * 1000) for stop in starts[1:] + [60]
+    ]
+    for language in ("en", "fr"):
+        name = f"product-film.{language}.vtt"
+        vtt = (DEMO / name).read_text(encoding="utf-8")
+        assert vtt == (tmp_path / name).read_text(encoding="utf-8")
+        assert vtt.startswith("WEBVTT\n") and vtt.count(" --> ") == len(starts)
+        assert "00:00:59.950" in vtt
+        assert re.search(
+            rf'<track [^>]*src="{re.escape(name)}(?:\?[^"]*)?"[^>]*srclang="{language}"', player
+        )
 
 
 def test_archived_films_and_planned_memory_analysis_are_preserved():
@@ -81,7 +101,7 @@ def test_product_player_uses_local_media_and_downloads_it():
         def do_GET(self):
             if self.path == "/subfolder/demo/":
                 mime, body = "text/html", content.encode()
-            elif self.path.startswith("/subfolder/demo/kogarasu-0.16.3-product-film.mp4"):
+            elif self.path.startswith("/subfolder/demo/kogarasu-0.19.0-product-film.mp4"):
                 mime, body = "video/mp4", payload
             else:
                 self.send_error(404)
@@ -112,11 +132,11 @@ def test_product_player_uses_local_media_and_downloads_it():
                     page.goto(origin, wait_until="domcontentloaded")
                     source = page.locator("#film").evaluate("el => el.src")
                     link = page.get_by_role("link", name="Download MP4")
-                    assert source.startswith(origin + "kogarasu-0.16.3-product-film.mp4")
+                    assert source.startswith(origin + "kogarasu-0.19.0-product-film.mp4")
                     assert link.evaluate("el => el.href") == source
                     with page.expect_download() as event:
                         link.click()
-                    assert event.value.suggested_filename == "kogarasu-0.16.3-product-film.mp4"
+                    assert event.value.suggested_filename == "kogarasu-0.19.0-product-film.mp4"
                     assert Path(event.value.path()).read_bytes() == payload
                 finally:
                     browser.close()
@@ -149,16 +169,16 @@ def test_chapter_selection_keeps_only_latest_pending_seek_and_reports_error():
                 media.load = () => {mediaTest.loads++;};
             }""")
             page.locator('[data-time="20"]').click()
-            page.locator('[data-time="60"]').click()
+            page.locator('[data-time="35"]').click()
             page.evaluate("""() => {
                 mediaTest.ready=1;
                 document.querySelector('#film').dispatchEvent(new Event('loadedmetadata'));
             }""")
-            assert page.evaluate("mediaTest.seeks") == [60]
+            assert page.evaluate("mediaTest.seeks") == [35]
             assert page.evaluate("mediaTest.loads") == 1
-            assert page.locator('[data-time="60"]').get_attribute("aria-current") == "true"
+            assert page.locator('[data-time="35"]').get_attribute("aria-current") == "true"
             page.evaluate("mediaTest.ready=0")
-            page.locator('[data-time="100"]').click()
+            page.locator('[data-time="51"]').click()
             page.locator("#film").evaluate("el => el.dispatchEvent(new Event('error'))")
             assert "unable" in page.locator("#chapter-status").inner_text().lower()
         finally:

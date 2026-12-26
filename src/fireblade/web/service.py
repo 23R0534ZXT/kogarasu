@@ -51,7 +51,7 @@ from fireblade.core.collection import (
 )
 from fireblade.core.engine import Case
 from fireblade.core.errors import OperationCancelled, cancellation_scope, job_cancelled
-from fireblade.core.investigations import InvestigationLibrary
+from fireblade.core.investigations import InvestigationLibrary, session_counts_match
 from fireblade.core.models import OPERATORS as CORE_OPERATORS
 from fireblade.core.models import AnalysisSnapshot, Filter, SortKey, View
 from fireblade.core.sessions import (
@@ -2079,6 +2079,8 @@ class Library:
         # from the files themselves, so a stale session cannot block the export.
         documents, repaired = self._living_snapshots(identifier)
         closed, closed_repaired = self._living_snapshots(identifier, closed=True)
+        if not session_counts_match(data, documents, closed):
+            raise ServiceError("The case session is incomplete. Restore it before exporting.")
         repaired.extend(closed_repaired)
         active = next(
             (position for position, entry in enumerate(self._analyses(data)) if entry["active"]),
@@ -6940,13 +6942,16 @@ class Library:
 
     def _read_case_session(self, folder, data, *, with_closed=False):
         unavailable = self._unavailable_collections(folder, data)
-        return read_session(
+        result = read_session(
             folder / data["session"],
             with_closed=with_closed,
             retain_unavailable=(lambda target: self._unavailable_analysis(target, unavailable))
             if unavailable
             else None,
         )
+        if not session_counts_match(data, result[0], result[2] if with_closed else None):
+            raise ServiceError("The case session is incomplete. Restore it before continuing.")
+        return result
 
     @_case_operation
     def _merge_session(
@@ -8424,8 +8429,10 @@ class Library:
         data = self.library.read(identifier)
         folder = self.library.folder(identifier)
         session = data.get("session")
-        if not session or not (folder / session).is_file():
+        if not session:
             return ([], -1, []) if with_closed else ([], -1)
+        if not (folder / session).is_file():
+            raise ServiceError("The case session is missing. Restore it before continuing.")
         return self._read_case_session(folder, data, with_closed=with_closed)
 
     def closed_analyses(self, identifier: str) -> dict:
@@ -10171,9 +10178,15 @@ class Library:
         The desktop's recovery does the same: the present `case.json` is written into
         the History folder first, so a recovery is itself recoverable.
         """
+        self._require_idle_case(identifier)
+        # Coordinate with other Host and Desktop processes, from validation
+        # through publication. The per-case gate only protects this process.
+        with self.library.lease(identifier), self.library.lock(identifier):
+            return self._restore_history_locked(identifier, name)
+
+    def _restore_history_locked(self, identifier, name):
         from fireblade.core.layout import write_json
 
-        self._require_idle_case(identifier)
         folder = self.library.folder(identifier)
         if "/" in name or "\\" in name or not name.endswith(".json"):
             raise ServiceError("Invalid history name.")
@@ -10192,6 +10205,16 @@ class Library:
         session = str(recorded.get("session") or "")
         if session and not (folder / session).is_file():
             raise ServiceError("The session this state points to is no longer in the case.")
+        if session:
+            # Check the session format, active tab, views and binary headers
+            # before publication. Leave path resolution to the Host below so
+            # moved Desktop cases can still be recovered.
+            try:
+                read_session(folder / session, with_closed=True, retain_unavailable=lambda _: True)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+                raise ServiceError(
+                    "The saved session is invalid. The current state is kept."
+                ) from exc
         layouts, seen = [], set()
         # The Host can resolve moved Desktop paths; retain that feature but
         # require every recorded analysis (also a closed tab) to be available

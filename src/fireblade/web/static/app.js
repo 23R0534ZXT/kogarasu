@@ -12021,7 +12021,9 @@ function wireDialogAccessibility() {
 
   document.querySelectorAll(".modal > .dialog").forEach((dialog) => {
     const modal = dialog.parentElement;
-    const title = dialog.querySelector(":scope > h3");
+    const title = dialog.querySelector(
+      ":scope > h3, :scope > .draft-studio-heading h3, :scope > .draft-dialog-heading h3"
+    );
     if (!title) return;
     if (!title.id) title.id = `${modal.id}-title`;
     dialog.setAttribute("role", "dialog");

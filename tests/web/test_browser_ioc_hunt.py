@@ -56,6 +56,25 @@ def test_a_detail_has_its_source_date_its_excerpt_and_its_rule(hunted):
     assert "IP address" in first[7]
 
 
+def test_narrow_hunt_keeps_the_detail_count_and_excerpt_readable(hunted):
+    page = hunted
+    page.set_viewport_size({"width": 390, "height": 844})
+    clipped = []
+    for heading in ("Details", "Excerpt"):
+        column = page.get_by_role("columnheader", name=heading, exact=True)
+        column.scroll_into_view_if_needed()
+        if column.evaluate("cell => cell.scrollWidth > cell.clientWidth"):
+            clipped.append(heading)
+    count = page.locator('#ioc-list-rows tr[data-ioc="1"] td').last
+    assert count.inner_text() == "12"
+    assert not clipped
+    assert count.evaluate("cell => cell.scrollWidth <= cell.clientWidth")
+    page.locator("#ioc-rows tr[data-hit]").first.get_by_role(
+        "button", name="Open in Analyses"
+    ).click()
+    page.locator("#body tr.sel").first.wait_for()
+
+
 def test_choosing_an_indicator_shows_only_its_details_and_all_iocs_shows_them_again(hunted):
     page = hunted
     total = page.evaluate("iocState.count")

@@ -79,3 +79,16 @@ def test_a_refusal_raised_by_the_module_reads_in_english(module):
     assert not untranslated, f"{module}: add these to core/i18n_errors.py\n  " + "\n  ".join(
         untranslated
     )
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Fichier externe non enregistré. Espace conservé : ",
+        "Analyse non enregistrée dans la session. Espace conservé : ",
+    ],
+)
+def test_archive_refusals_explain_retention_and_identify_the_file(message):
+    path = "/data/investigations/Dossier 1/Événements.timeline"
+    translated = english(message + path)
+    assert "retained" in translated and translated.endswith(path)
