@@ -50,6 +50,40 @@ def test_narrow_tables_keep_case_metadata_timeline_and_column_settings_legible(p
     assert not clipped
 
 
+def test_narrow_workspaces_keep_scrolled_headers_aligned_and_legible(page):
+    page.set_viewport_size({"width": 390, "height": 844})
+    problems = []
+    for tab in [
+        "tab-imports",
+        "tab-disks",
+        "tab-actions",
+        "subtab-indicators",
+        "subtab-entities",
+        "subtab-tracking",
+    ]:
+        page.click("#" + tab)
+        panel = page.locator("#" + page.locator("#" + tab).get_attribute("aria-controls"))
+        labels = panel.locator(".gridbody thead:visible th")
+        expect(labels.first).to_be_visible()
+        problems.extend(
+            labels.evaluate_all(
+                """cells => {
+                    const clipped = cells.filter(c => c.scrollWidth > c.clientWidth + 1)
+                        .map(c => c.innerText);
+                    const first = cells[0], wrapper = first.closest('.gridbody');
+                    if (wrapper) {
+                        wrapper.scrollLeft = wrapper.scrollWidth;
+                        const table = first.closest('table');
+                        if (Math.abs(first.getBoundingClientRect().left - table.getBoundingClientRect().left) > 1)
+                            clipped.push(first.innerText + " no longer aligns with the first column");
+                    }
+                    return clipped;
+                }"""
+            )
+        )
+    assert not problems
+
+
 def test_checklist_uses_compact_rows_and_remains_reachable_on_narrow_windows(server):
     name = "Compact artifact review"
     make_case(server, name, "Host,Record\nLAB,One\n")

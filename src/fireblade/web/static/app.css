@@ -368,6 +368,9 @@ thead th.sorted{background:var(--head-sorted)}
   .column-sort .sort{position:static}
 }
 thead th .grip{position:absolute;right:0;top:0;width:4px;height:100%;cursor:col-resize}
+/* The fixed columns need 400px before File and Reason get any room.
+   A manual column resize sets the table width directly. */
+#imports-table{width:max(100%,820px)}
 #imports-table th{padding-right:12px}
 .import-column-grip{position:absolute;inset:0 0 0 auto;width:10px;cursor:col-resize;touch-action:none;user-select:none}
 .import-column-grip::after{content:"";position:absolute;right:2px;top:20%;bottom:20%;border-right:2px dotted var(--header-sep)}
@@ -432,7 +435,8 @@ tbody tr.sel td .cb{border-color:var(--accent-dark)}
 
 /* cases table */
 .caseswrap{flex:1;min-height:0;margin:4px 6px;border:1px solid var(--border);background:var(--base);display:flex;flex-direction:column;overflow:auto}
-.caseswrap table{font-size:11px;min-width:1040px}
+.caseswrap table{font-size:11px}
+#cases-view .caseswrap table{min-width:1040px}
 .caseswrap tbody tr{cursor:default}
 .caseswrap tbody tr.sel td{background:var(--sel)}
 .caseswrap td{height:22px;padding:2px 6px;border-right:1px solid var(--grid-line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -714,7 +718,7 @@ body.dropping{outline:2px dashed var(--accent);outline-offset:-6px}
    after it instead of sliding under it. */
 thead th:first-child{position:sticky;left:0;z-index:5;background:var(--header)}
 /* These tables scroll the first data column with the rest of the row. */
-:is(.caseswrap,.summary-table,#ioc-view) thead th:first-child{left:auto}
+:is(.caseswrap,.summary-table,#ioc-view,#imports-table,.disk-entries,#actions-view .gridwrap) thead th:first-child{left:auto}
 thead th[data-bookmark-group]{cursor:grab;text-align:center}
 .colfilter th:first-child{position:sticky;left:0;z-index:5;background:var(--header)}
 tbody td.markcell{position:sticky;left:0;z-index:2;background:var(--window)}
@@ -1068,6 +1072,7 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .investigation-view > .gridwrap { flex: 1; min-height: 12rem; }
 .investigation-view details { padding: .65rem; max-height: 35%; overflow: auto; }
 .investigation-view .filterbar { flex-wrap: wrap; }
+#tracking-log-table table {min-width:930px;}
 #tracking-rows [data-edit-observation] {white-space:normal;text-align:start;overflow-wrap:anywhere;}
 #tracking-rows td:nth-child(3) {white-space:normal;}
 .observation-context {border:1px solid var(--border-soft);padding:5px 8px;overflow-wrap:anywhere;}
