@@ -7,6 +7,7 @@ the alert analysis, and Show / Mark must act on exactly those rows.
 Skipped without Playwright and a Chromium; never failed for lack of them.
 """
 
+import math
 import time
 
 import httpx
@@ -166,6 +167,12 @@ def test_the_table_lists_one_finding_per_rule_and_host_with_its_counts(findings)
     assert "critical 1" in counts and "high 2" in counts, counts
     assert "medium 1" in counts and "low 1" in counts, counts
     assert f"showing {GROUPS} of {GROUPS}" in counts
+    for width in (1400, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        clipped = page.locator("#finding-table thead th").evaluate_all(
+            "cells => cells.filter(c => c.scrollWidth > c.clientWidth + 1).map(c => c.innerText)"
+        )
+        assert not clipped, (width, clipped)
 
 
 def test_the_filter_reads_the_rule_the_host_and_the_event_ids(findings):
@@ -262,8 +269,25 @@ def test_switching_map_groups_keeps_the_severity_footer_inside_the_panel(finding
 def test_clock_view_handles_a_compact_desktop_pane(findings):
     page = findings
     page.set_viewport_size({"width": 800, "height": 400})
+    page.locator("#finding-map").evaluate(
+        """canvas => {
+            const ctx = canvas.getContext("2d");
+            const arc = ctx.arc.bind(ctx);
+            window.clockArcs = [];
+            ctx.arc = (x, y, radius, ...rest) => {
+                window.clockArcs.push([x, y, radius]);
+                arc(x, y, radius, ...rest);
+            };
+        }"""
+    )
     page.select_option("#finding-view", "clock")
     assert page.locator("#finding-map").is_visible()
+    # A resize can trigger more than one draw. Check the last dial and all its markers.
+    arcs = page.evaluate("window.clockArcs")
+    (x, y, radius), *markers = arcs[-(GROUPS + 1) :]
+    assert len(markers) == GROUPS
+    for mx, my, size in markers:
+        assert math.hypot(mx - x, my - y) + size <= radius
     assert not page.errors, page.errors
 
 
