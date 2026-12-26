@@ -7,6 +7,10 @@ puts in); a message added to the core without an entry here is caught by
 """
 
 ERRORS = {
+    "Nombre d’analyses incohérent dans la session enregistrée.": "The saved session does not match the recorded number of analyses.",
+    "Nombre d’analyses incohérent dans la session. Espace conservé.": "The analysis count does not match the session. Local files have been retained.",
+    "Fichier externe non enregistré. Espace conservé : {}": "An external file is unregistered. Local files have been retained. Check {}",
+    "Analyse non enregistrée dans la session. Espace conservé : {}": "The session is missing an analysis. Local files have been retained. Check {}",
     "Disposition de vue invalide": "Invalid view layout",
     "Le fichier source a changé pendant le calcul SHA-256": "The source file changed during the SHA-256 calculation",
     "Le fichier source a changé avant l’import": "The source file changed before import",
