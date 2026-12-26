@@ -25,6 +25,13 @@
   const controls = document.getElementById("directory-controls");
   window.featureDirectory.mount(controls, "features.json");
   const search = controls.querySelector('input[type="search"]');
+  // Firefox can clear the first focus when fragment navigation completes.
+  // Leave the user alone if they already moved to another control.
+  window.addEventListener("hashchange", () => {
+    if (location.hash === "#features" && document.activeElement === document.body) {
+      search.focus({preventScroll: true});
+    }
+  });
   document.querySelectorAll('a[href="#features"]').forEach(link => link.addEventListener("click", () => {
     // Let the fragment scroll to the heading before moving keyboard focus to search.
     requestAnimationFrame(() => search.focus({preventScroll: true}));
