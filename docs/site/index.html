@@ -4,8 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#191817">
-  <meta name="description" content="Explore Kogarasu Host, a local open-source digital forensics workspace. Find tools for collecting evidence, tracing events and reporting findings.">
-  <title>Kogarasu Host · Digital forensics workspace</title>
+  <meta name="description" content="Investigate incidents on your own workstation with Kogarasu Host. Watch a one-minute case, download the sample evidence and explore the open-source forensic tools.">
+  <title>Kogarasu Host 1.0.0 · Open-source digital forensics</title>
+  <meta property="og:title" content="Kogarasu Host 1.0.0">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://23r0534zxt.github.io/kogarasu/">
+  <meta property="og:description" content="Watch a one-minute investigation, then trace the same logon to its source in your own local forensic workspace.">
+  <meta property="og:image" content="https://23r0534zxt.github.io/kogarasu/site-assets/product-cover.webp">
+  <meta property="og:image:alt" content="Kogarasu Host · From logon to evidence">
   <link rel="icon" href="site-assets/kogarasu-mark.png">
   <link rel="preload" href="site-assets/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="site-assets/feature-directory.css">
@@ -17,8 +23,16 @@
   <a class="skip" href="#features">Skip to feature directory</a>
   <header class="mast">
     <div class="wrap mast-inner">
-      <a class="brand" href="./" aria-label="Kogarasu home"><img src="site-assets/kogarasu-mark.png" width="36" height="36" alt="">Kogarasu<span>Host</span></a>
-      <nav aria-label="Main navigation"><a href="#features">Features</a><a href="demo/">Product film</a><a href="#roadmap">Roadmap</a><a href="https://github.com/23R0534ZXT/kogarasu">GitHub <span class="external-mark" aria-hidden="true"></span></a></nav>
+      <div class="identity">
+        <a class="brand" href="./" aria-label="Kogarasu home"><img src="site-assets/kogarasu-mark.png" width="36" height="36" alt="">Kogarasu Host</a>
+        <a class="version" href="https://github.com/23R0534ZXT/kogarasu/blob/main/docs/development/RELEASE-NOTES.md" aria-label="1.0.0 release notes">1.0.0 <span class="external-mark" aria-hidden="true"></span></a>
+      </div>
+      <nav aria-label="Main navigation">
+        <a href="demo/">Product film</a>
+        <a href="#features">Features</a>
+        <a href="#roadmap">Roadmap</a>
+        <a href="https://github.com/23R0534ZXT/kogarasu">GitHub <span class="external-mark" aria-hidden="true"></span></a>
+      </nav>
     </div>
   </header>
   <main>
@@ -27,53 +41,95 @@
         <div class="intro">
           <p class="product-class">Open-source digital forensics</p>
           <h1 id="product-name">Kogarasu</h1>
-          <p class="lead">An incident response workspace that runs on your machine.</p>
-          <p class="summary">Bring Windows artifacts, Linux logs and disk images into one case. Trace observations to their source and write the client report in Kogarasu.</p>
-          <div class="hero-links">
-            <a class="primary" href="#features">Explore features <span aria-hidden="true">↓</span></a>
-            <a class="text-link" href="demo/">Watch the film <span aria-hidden="true">▶</span></a><a class="text-link" href="https://github.com/23R0534ZXT/kogarasu#quick-start">Run Kogarasu <span class="external-mark" aria-hidden="true"></span></a>
+          <p class="lead">Investigate an incident on your own workstation.</p>
+          <p class="summary">Bring Windows artifacts, Linux logs, disk images and memory captures into one case. Trace findings to the original records and write reports in English or French.</p>
+          <div class="actions">
+            <a class="primary" href="https://github.com/23R0534ZXT/kogarasu#quick-start">Quick start <span class="external-mark" aria-hidden="true"></span></a>
+            <a class="text-link" href="#features">Explore features <span class="down-mark" aria-hidden="true"></span></a>
           </div>
+          <p class="runtime">One analyst · Docker on Linux, Windows or macOS</p>
         </div>
         <figure class="product-view">
           <div class="frame">
-            <div class="screenshot-tabs" role="group" aria-label="Workspace screenshots">
+            <div class="screenshot-tabs" role="group" aria-label="Workspace screenshots" hidden>
               <button type="button" aria-pressed="true" data-view="timeline">Timeline</button>
-              <button type="button" aria-pressed="false" data-view="lineage">Process lineage</button>
               <button type="button" aria-pressed="false" data-view="analyses">Analyses</button>
+              <button type="button" aria-pressed="false" data-view="lineage">Process lineage</button>
               <button type="button" aria-pressed="false" data-view="my-graphs">My graphs</button>
               <button type="button" aria-pressed="false" data-view="report-studio">Report studio</button>
             </div>
-            <a id="screenshot-link" href="site-assets/timeline.webp" aria-label="Open full-size workspace screenshot">
-              <img id="screenshot" src="site-assets/timeline.webp" width="1730" height="900" alt="Timeline histogram and timestamped source rows from a Kogarasu case">
+            <a id="screenshot-link" href="site-assets/timeline.webp" aria-label="Open full-size workspace screenshot" aria-describedby="screenshot-caption">
+              <img id="screenshot" src="site-assets/timeline.webp" width="1408" height="792" alt="Histogram of 80 events from demo.csv with the first interactive logon selected in the UTC timeline">
             </a>
           </div>
-          <figcaption><span id="screenshot-caption">Timeline of case evidence</span><a href="demo/">Watch the product film <span class="external-mark" aria-hidden="true"></span></a></figcaption>
+          <figcaption>
+            <span id="screenshot-caption" aria-live="polite">80 events on WS-LAB-01</span>
+            <a id="full-size" href="site-assets/timeline.webp">Full size <span class="external-mark" aria-hidden="true"></span></a>
+          </figcaption>
         </figure>
       </div>
     </section>
     <section class="film-feature" aria-labelledby="film-title">
       <div class="wrap film-grid">
-        <a class="film-cover" href="demo/" aria-label="Watch the Kogarasu Host 0.16.3 product film"><img src="site-assets/product-cover.webp" width="1600" height="750" alt="Kogarasu product film: Every trace. One coherent case."></a>
-        <div class="film-copy"><p class="product-class">4:20 · 7 chapters · Real interface</p><h2 id="film-title">Every trace.<br>One coherent case.</h2><p>From the first evidence import to a reviewed client report. Explore the complete Kogarasu workspace with synthetic evidence and an original soundtrack.</p><a class="primary" href="demo/">Watch the product film <span aria-hidden="true">▶</span></a><p class="film-archive-note">The original 0.16.1 and 0.16.2 walkthroughs are preserved in the film archive.</p></div>
+        <a class="film-cover" href="demo/" aria-label="Play From logon to evidence">
+          <img src="site-assets/product-cover.webp" width="1440" height="810" alt="Kogarasu Host 1.0.0 product film">
+        </a>
+        <div class="film-copy">
+          <p class="product-class">1 minute · English and French captions</p>
+          <h2 id="film-title">From logon to evidence</h2>
+          <p>Who signed in to WS-LAB-01 at 09:00? Watch an analyst bookmark the logon, check the timeline and document the finding in a client report.</p>
+          <div class="actions">
+            <a class="primary" href="demo/"><span class="play-mark" aria-hidden="true"></span> Watch the film</a>
+            <a class="text-link" href="demo.csv" download>Download demo.csv <span class="down-mark" aria-hidden="true"></span></a>
+          </div>
+          <details class="exercise">
+            <summary>Try the same case in Host</summary>
+            <ol>
+              <li>Follow the <a href="https://github.com/23R0534ZXT/kogarasu#quick-start">quick start</a> and create a case.</li>
+              <li>Choose <strong>Import evidence</strong>, then <strong>Import a file</strong>. Select <strong>demo.csv</strong> and import the 80 synthetic records.</li>
+              <li>In <strong>Analyses</strong>, search <strong>This grid</strong> for <code>Interactive logon</code> and press Enter. Open <strong>Row details</strong> for the first of 20 matches to check the user and timestamp.</li>
+            </ol>
+          </details>
+        </div>
       </div>
     </section>
     <section id="features" class="directory" aria-labelledby="directory-title">
       <div class="wrap">
         <div class="directory-head">
           <h2 id="directory-title">Feature directory</h2>
-          <p>Find a tool by its name or what you want to do. Search accepts English and French terms.</p>
+          <div class="directory-help">
+            <h3>Search in English or French</h3>
+            <p>Try “shortcuts” or <span lang="fr">«&nbsp;raccourci&nbsp;»</span>.</p>
+          </div>
         </div>
-        <div id="directory-controls"><a href="features.json">Download the feature index</a></div>
+        <div id="directory-controls"><a href="features.json" download>Download the feature index</a></div>
       </div>
     </section>
     <section id="roadmap" class="roadmap-section" aria-labelledby="roadmap-title">
-      <div class="wrap"><p class="product-class">Planned milestones</p><h2 id="roadmap-title">Roadmap</h2><div class="roadmap-grid"><article><small>01 / Now</small><h3>Host stability</h3><p>Patch, validate and refine the forensic workflow.</p></article><article><small>02 / Next</small><h3>Kogarasu Server</h3><p>Collaborative investigations and shared case work.</p></article><article><small>03 / Planned</small><h3>VolWeb integration</h3><p>Memory forensics and analysis.</p></article><article><small>04 / Later</small><h3>AI analyst assistant</h3><p>Analyst assistance in the investigation.</p></article></div><p class="roadmap-note">Future plans, not current Host features. <a href="https://github.com/23R0534ZXT/kogarasu#roadmap">Project roadmap on GitHub ↗</a></p></div>
+      <div class="wrap">
+        <p class="product-class">Planned milestones</p>
+        <h2 id="roadmap-title">Roadmap</h2>
+        <ol class="roadmap-grid">
+          <li><h3>Host stability</h3><p>Keep testing imports, case recovery and reports against known results.</p></li>
+          <li><h3>Kogarasu Server</h3><p>Let several analysts work together on a shared case.</p></li>
+          <li><h3>VolWeb integration</h3><p>Connect case evidence to memory analysis in VolWeb.</p></li>
+          <li><h3>AI analyst assistant</h3><p>Explore how an assistant could support an analyst’s review.</p></li>
+        </ol>
+        <a class="text-link" href="https://github.com/23R0534ZXT/kogarasu#roadmap">Project roadmap on GitHub <span class="external-mark" aria-hidden="true"></span></a>
+      </div>
     </section>
   </main>
   <footer>
     <div class="wrap foot-inner">
       <div class="footer-brand"><img src="site-assets/kogarasu-mark.png" width="27" height="27" alt="">Kogarasu Host</div>
-      <nav aria-label="Project links"><a href="https://github.com/23R0534ZXT/kogarasu#quick-start">Quick start</a><a href="https://github.com/23R0534ZXT/kogarasu/tree/main/docs/host">Documentation</a><a href="https://github.com/23R0534ZXT/kogarasu/releases">Releases</a><a href="https://discord.gg/fgya5rSsnU">Discord</a></nav>
+      <nav aria-label="Project links">
+        <a href="https://github.com/23R0534ZXT/kogarasu#quick-start">Quick start</a>
+        <a href="https://github.com/23R0534ZXT/kogarasu/tree/main/docs/host">Documentation</a>
+        <a href="https://github.com/23R0534ZXT/kogarasu/tree/main/deploy/offline">Offline setup</a>
+        <a href="https://github.com/23R0534ZXT/kogarasu/releases">Releases</a>
+        <a href="https://github.com/23R0534ZXT/kogarasu/blob/main/LICENSE">AGPL v3</a>
+        <a href="https://discord.gg/fgya5rSsnU">Discord</a>
+      </nav>
     </div>
   </footer>
 </body>
