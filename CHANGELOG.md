@@ -7,11 +7,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
-## [1.0.0] — 2026-12-26
+## [0.19.0] — 2026-12-26
 
 - Preserve the committed case session across partial history reads, locked entries and clock rollback.
-- Reject incomplete sessions and invalid portable tab selections. Check local collections and standalone analyses before replacing a cold archive. Hold the catalogue lock through cleanup.
+- Reject incomplete sessions and invalid portable tab selections. Check workspace and collection metadata, local collections and standalone analyses before replacing a cold archive. Hold the catalogue lock through cleanup.
 - Keep bookmark notes accessible after import and retain access to table headers and indicator details on narrow screens.
+- Keep keyboard focus in the report studio and preserve access to rule names and MITRE references in the Hayabusa findings grid.
 - Publish a one-minute case walkthrough with English and French captions, five new workspace views and the matching downloadable CSV.
 
 ## [0.18.4] — 2026-12-25

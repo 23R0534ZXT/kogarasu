@@ -43,17 +43,17 @@ def test_product_film_has_all_current_shots_and_exact_chapter_timing():
 
 
 def test_current_player_and_both_caption_tracks_match_the_renderer(tmp_path, monkeypatch):
-    from media.demo.scripts import render_v1
+    from media.demo.scripts import render_019
 
-    monkeypatch.setattr(render_v1, "DEMO", tmp_path)
-    monkeypatch.setattr(render_v1, "OUT", tmp_path)
-    render_v1.tracks()
+    monkeypatch.setattr(render_019, "DEMO", tmp_path)
+    monkeypatch.setattr(render_019, "OUT", tmp_path)
+    render_019.tracks()
     player = (DEMO / "product-player.html").read_text(encoding="utf-8")
-    starts = [scene[0] for scene in render_v1.SCENES]
+    starts = [scene[0] for scene in render_019.SCENES]
     assert starts == [0, 5, 10, 15, 20, 26, 31, 35, 40, 45, 51, 55]
     assert [int(x) for x in re.findall(r'data-time="(\d+)"', player)] == starts
-    assert (DEMO / "public/v1-score.m4a").stat().st_size > 1_000_000
-    chapter_data = (tmp_path / "v1.ffmetadata").read_text(encoding="utf-8")
+    assert (DEMO / "public/019-score.m4a").stat().st_size > 1_000_000
+    chapter_data = (tmp_path / "019.ffmetadata").read_text(encoding="utf-8")
     assert re.findall(r"^END=(\d+)$", chapter_data, re.M) == [
         str(stop * 1000) for stop in starts[1:] + [60]
     ]
@@ -101,7 +101,7 @@ def test_product_player_uses_local_media_and_downloads_it():
         def do_GET(self):
             if self.path == "/subfolder/demo/":
                 mime, body = "text/html", content.encode()
-            elif self.path.startswith("/subfolder/demo/kogarasu-1.0.0-product-film.mp4"):
+            elif self.path.startswith("/subfolder/demo/kogarasu-0.19.0-product-film.mp4"):
                 mime, body = "video/mp4", payload
             else:
                 self.send_error(404)
@@ -132,11 +132,11 @@ def test_product_player_uses_local_media_and_downloads_it():
                     page.goto(origin, wait_until="domcontentloaded")
                     source = page.locator("#film").evaluate("el => el.src")
                     link = page.get_by_role("link", name="Download MP4")
-                    assert source.startswith(origin + "kogarasu-1.0.0-product-film.mp4")
+                    assert source.startswith(origin + "kogarasu-0.19.0-product-film.mp4")
                     assert link.evaluate("el => el.href") == source
                     with page.expect_download() as event:
                         link.click()
-                    assert event.value.suggested_filename == "kogarasu-1.0.0-product-film.mp4"
+                    assert event.value.suggested_filename == "kogarasu-0.19.0-product-film.mp4"
                     assert Path(event.value.path()).read_bytes() == payload
                 finally:
                     browser.close()

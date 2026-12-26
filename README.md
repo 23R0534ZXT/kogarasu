@@ -1,6 +1,6 @@
-[![Watch From logon to evidence · Kogarasu Host 1.0 · 60 seconds](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
+[![Watch From logon to evidence · Kogarasu Host 0.19 · 60 seconds](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
-# Kogarasu Host 1.0
+# Kogarasu Host 0.19
 
 Kogarasu is an open-source digital forensics workspace for incident responders.
 Investigate Windows artifacts, Linux logs, disk images and memory captures in one case.
@@ -10,9 +10,9 @@ Trace findings back to the original evidence and export client reports in Englis
 
 [![Latest release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest) [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml) · [AGPL v3](#license)
 
-## Kogarasu Host 1.0.0
+## Kogarasu Host 0.19.0
 
-[Get the release](https://github.com/23R0534ZXT/kogarasu/releases/tag/v1.0.0) · [Release notes](docs/development/RELEASE-NOTES.md) · [Validation and limitations](docs/validation/reports/1.0.0.md)
+[Get the release](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.19.0) · [Release notes](docs/development/RELEASE-NOTES.md) · [Validation and limitations](docs/validation/reports/0.19.0.md)
 
 **Who signed in to WS-LAB-01 at 09:00?** [Watch the one-minute investigation](https://23r0534zxt.github.io/kogarasu/demo/)
 with English or French subtitles, then [try the same 80 records](#try-a-first-case).
@@ -24,7 +24,7 @@ archiving a case. If the inventory is incomplete, investigate the missing files 
 
 **Upgrading from 0.18.x?** Back up the case library and any external evidence first.
 Use the [update instructions](#operate-the-container) and verify your cases after reopening.
-For a reproducible installation, replace the `:latest` suffix with `:1.0.0`
+For a reproducible installation, replace the `:latest` suffix with `:0.19.0`
 in the command below. Host and Driver ship together. The legacy Windows Desktop stays at 0.7.9.
 
 ## Quick start
@@ -458,7 +458,7 @@ check makes an outbound request. Disable it with `FIREBLADE_UPDATE_CHECK=off`.
 
 ## Qualification and scope
 
-The [1.0.0 audit](docs/validation/reports/1.0.0.md) covers the upgrade from 0.18.4,
+The [0.19.0 audit](docs/validation/reports/0.19.0.md) covers the upgrade from 0.18.4,
 case integrity checks and browser workflows. For the exact container pair and offline
 package, see the [Host containers runs](https://github.com/23R0534ZXT/kogarasu/actions/workflows/containers.yml).
 The reports below describe earlier releases and their own data sets.

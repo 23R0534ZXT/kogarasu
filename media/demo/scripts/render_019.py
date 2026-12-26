@@ -1,4 +1,4 @@
-"""Compose the 60-second Host 1.0 film and website covers from the scripted GUI run."""
+"""Compose the 60-second Host 0.19 film and website covers from the scripted GUI run."""
 
 import math
 import subprocess
@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 DEMO = Path(__file__).resolve().parents[1]
 ROOT = DEMO.parents[1]
 OUT = DEMO / "out"
-SHOTS = OUT / "v1"
+SHOTS = OUT / "019"
 FONT = ROOT / "docs/site/fonts"
 SIZE = 1920, 1080
 CREAM = "#f9f2df"
@@ -60,7 +60,7 @@ def base():
     small = mark.resize((76, 76), Image.Resampling.LANCZOS)
     bg.paste(small, (92, 38), small)
     label(d, (192, 61), "KOGARASU", 36)
-    label(d, (411, 61), "HOST   /   1.0", 36, color=RED)
+    label(d, (411, 61), "HOST   /   0.19", 36, color=RED)
     label(d, (1828, 64), "DIGITAL FORENSICS      /      WS-LAB-01", 26, color=MUTED, anchor="rt")
     return bg
 
@@ -222,14 +222,14 @@ SCENES = [
         "Try the case yourself",
         (0, 0),
         None,
-        "Download demo.csv and repeat the investigation in Kogarasu Host 1.0.",
-        "Téléchargez demo.csv et refaites l’enquête avec Kogarasu Host 1.0.",
+        "Download demo.csv and repeat the investigation in Kogarasu Host 0.19.",
+        "Téléchargez demo.csv et refaites l’enquête avec Kogarasu Host 0.19.",
     ),
 ]
 
 
 def tracks():
-    chapters = [";FFMETADATA1", "title=Kogarasu Host 1.0 — From logon to evidence"]
+    chapters = [";FFMETADATA1", "title=Kogarasu Host 0.19 — From logon to evidence"]
     for lang, column in (("en", 5), ("fr", 6)):
         vtt = ["WEBVTT", ""]
         for n, scene in enumerate(SCENES):
@@ -254,7 +254,7 @@ def tracks():
                     f"title={scene[2]}",
                 ]
         (DEMO / f"product-film.{lang}.vtt").write_text("\n".join(vtt), encoding="utf-8")
-    (OUT / "v1.ffmetadata").write_text("\n".join(chapters) + "\n", encoding="utf-8")
+    (OUT / "019.ffmetadata").write_text("\n".join(chapters) + "\n", encoding="utf-8")
 
 
 def ease(u):
@@ -325,9 +325,9 @@ def render():
             "-i",
             "-",
             "-i",
-            str(DEMO / "public/v1-score.m4a"),
+            str(DEMO / "public/019-score.m4a"),
             "-i",
-            str(OUT / "v1.ffmetadata"),
+            str(OUT / "019.ffmetadata"),
             "-map",
             "0:v",
             "-map",
@@ -350,7 +350,7 @@ def render():
             "copy",
             "-movflags",
             "+faststart",
-            str(OUT / "kogarasu-1.0.0-product-film.mp4"),
+            str(OUT / "kogarasu-0.19.0-product-film.mp4"),
         ],
         stdin=subprocess.PIPE,
     )

@@ -21,7 +21,7 @@ player, both caption tracks and the matching MP4 together.
 mkdir -p "$pages/demo"
 cp media/demo/product-player.html "$pages/demo/index.html"
 cp media/demo/product-film.en.vtt media/demo/product-film.fr.vtt \
-  media/demo/out/kogarasu-1.0.0-product-film.mp4 "$pages/demo/"
+  media/demo/out/kogarasu-0.19.0-product-film.mp4 "$pages/demo/"
 python -m http.server 8000 --bind 127.0.0.1 --directory "$pages"
 ```
 
@@ -36,7 +36,7 @@ import the 80 records and search for `Interactive logon` to see 20 matches.
   controls, dialogs and built-in profiles. Edit
   `src/fireblade/web/static/feature-guide.json` for alternative names and
   navigation guidance. Local cases and installed plug-ins stay private.
-- The five lossless WebP screenshots in `screenshots/` show Host 1.0.0 running
+- The five lossless WebP screenshots in `screenshots/` show Host 0.19.0 running
   locally in Chromium with synthetic data. Timeline and Analyses show
   `examples/demo.csv` in the one-grid-per-file layout. Process lineage uses the
   inventory fixture from `tests/web/test_browser_process_lineage.py`. My graphs

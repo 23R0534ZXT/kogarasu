@@ -1,8 +1,8 @@
-# Kogarasu 1.0.0 — From a source record to a client report
+# Kogarasu 0.19.0 — From a source record to a client report
 
-Kogarasu Host 1.0 brings Windows artifacts, Linux logs, disk images and memory
+Kogarasu Host 0.19 brings Windows artifacts, Linux logs, disk images and memory
 captures into a local investigation. Start with the [one-minute film](https://23r0534zxt.github.io/kogarasu/demo/)
-and [sample CSV](https://github.com/23R0534ZXT/kogarasu/blob/v1.0.0/examples/demo.csv).
+and [sample CSV](https://github.com/23R0534ZXT/kogarasu/blob/v0.19.0/examples/demo.csv).
 Find the 09:00 sign-in, bookmark it and follow its citation into an HTML report.
 The [feature directory](https://23r0534zxt.github.io/kogarasu/#features) links
 the investigation steps to their controls.
@@ -21,6 +21,8 @@ the investigation steps to their controls.
   tree so it cannot hide Save note. On narrow screens, scroll within tables to
   read case metadata, timeline and indicator details. Hayabusa keeps rule
   names and MITRE references accessible beside the Artifacts panel.
+- **Report studio.** Tab and Shift+Tab now move between controls in the active
+  dialog without selecting commands in the workspace behind it.
 
 ## Before updating
 
@@ -30,7 +32,7 @@ preserve the case folder and check recovery history and mounted sources before
 retrying. The Host and Driver images target Linux/amd64. The browser interface
 is in English and client reports support English and French.
 
-[Upgrade instructions](https://github.com/23R0534ZXT/kogarasu/blob/v1.0.0/README.md#operate-the-container) · [Qualification record and limitations](https://github.com/23R0534ZXT/kogarasu/blob/v1.0.0/docs/validation/reports/1.0.0.md)
+[Upgrade instructions](https://github.com/23R0534ZXT/kogarasu/blob/v0.19.0/README.md#operate-the-container) · [Qualification record and limitations](https://github.com/23R0534ZXT/kogarasu/blob/v0.19.0/docs/validation/reports/0.19.0.md)
 
 # Kogarasu 0.18.4 — Evidence integrity and release qualification
 

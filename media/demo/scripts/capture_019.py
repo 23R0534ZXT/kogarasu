@@ -6,7 +6,7 @@ import tempfile
 from capture_walkthrough import DEMO, REPO, button, choose_file, menu, temporary_host
 from playwright.sync_api import expect, sync_playwright
 
-OUT = DEMO / "out" / "v1"
+OUT = DEMO / "out" / "019"
 NOTE = "Check the shift roster for alice."
 FINDING = "WS-LAB-01 recorded an interactive logon for alice at 09:00:00 on 29 October 2026."
 
