@@ -51,7 +51,7 @@ from fireblade.core.collection import (
 )
 from fireblade.core.engine import Case
 from fireblade.core.errors import OperationCancelled, cancellation_scope, job_cancelled
-from fireblade.core.investigations import InvestigationLibrary
+from fireblade.core.investigations import InvestigationLibrary, session_counts_match
 from fireblade.core.models import OPERATORS as CORE_OPERATORS
 from fireblade.core.models import AnalysisSnapshot, Filter, SortKey, View
 from fireblade.core.sessions import (
@@ -2079,6 +2079,8 @@ class Library:
         # from the files themselves, so a stale session cannot block the export.
         documents, repaired = self._living_snapshots(identifier)
         closed, closed_repaired = self._living_snapshots(identifier, closed=True)
+        if not session_counts_match(data, documents, closed):
+            raise ServiceError("The case session is incomplete. Restore it before exporting.")
         repaired.extend(closed_repaired)
         active = next(
             (position for position, entry in enumerate(self._analyses(data)) if entry["active"]),
@@ -6940,13 +6942,16 @@ class Library:
 
     def _read_case_session(self, folder, data, *, with_closed=False):
         unavailable = self._unavailable_collections(folder, data)
-        return read_session(
+        result = read_session(
             folder / data["session"],
             with_closed=with_closed,
             retain_unavailable=(lambda target: self._unavailable_analysis(target, unavailable))
             if unavailable
             else None,
         )
+        if not session_counts_match(data, result[0], result[2] if with_closed else None):
+            raise ServiceError("The case session is incomplete. Restore it before continuing.")
+        return result
 
     @_case_operation
     def _merge_session(
@@ -8424,8 +8429,10 @@ class Library:
         data = self.library.read(identifier)
         folder = self.library.folder(identifier)
         session = data.get("session")
-        if not session or not (folder / session).is_file():
+        if not session:
             return ([], -1, []) if with_closed else ([], -1)
+        if not (folder / session).is_file():
+            raise ServiceError("The case session is missing. Restore it before continuing.")
         return self._read_case_session(folder, data, with_closed=with_closed)
 
     def closed_analyses(self, identifier: str) -> dict:

@@ -721,6 +721,13 @@ def _restore_recovery_directory(destination):
         root.rename(target)
 
 
+def _validate_active(active, open_count):
+    if type(active) is not int or not (
+        0 <= active < open_count or (open_count == 0 and active == -1)
+    ):
+        raise ValueError("Onglet actif invalide")
+
+
 def export_package(
     library,
     data,
@@ -737,6 +744,7 @@ def export_package(
     unregistered_documents=(),
     include_unregistered_evidence=False,
     required_sources=None,
+    required_folders=(),
     max_bytes=None,
     external_folders=(),
 ):
@@ -745,6 +753,8 @@ def export_package(
     documents.extend(unregistered_documents)
     open_count = len(documents)
     documents.extend(closed_documents)
+    if documents:
+        _validate_active(active, open_count)
     case_folder = library.folder(data["id"]).resolve()
     _assert_memory_removals_finished(case_folder)
     max_bytes = MAX_BYTES if max_bytes is None else max_bytes
@@ -1164,24 +1174,27 @@ def export_package(
                         if str(resolved) not in mapping:
                             add(archive, extra, "case-extra/" + relative.as_posix())
                         continue
-                    if extra.name in (
+                    if extra.name in ("case.lock", "case.active.lock", IMPORT_DESTINATIONS_RECORD):
+                        continue
+                    if extra.parent == folder and extra.name in (
                         "case.json",
-                        "case.lock",
-                        "case.active.lock",
-                        IMPORT_DESTINATIONS_RECORD,
+                        "coverage-state.json",
+                        "coverage-last.json",
+                        "timeline-state.json",
                     ):
                         continue
                     if resolved in already or any(
                         root in resolved.parents for root in collection_roots
                     ):
                         continue
-                    if extra.name in (
-                        "coverage-state.json",
-                        "coverage-last.json",
-                        "timeline-state.json",
-                    ):
-                        continue
                     if resolved.suffix.lower() == ".timeline":
+                        # Cold storage removes the case tree. A standalone grid
+                        # absent from its session cannot be silently discarded.
+                        if required_folders and str(resolved) not in mapping:
+                            raise ValueError(
+                                "Analyse non enregistrée dans la session. Espace conservé : "
+                                + str(extra)
+                            )
                         continue
                     if str(resolved) not in mapping:
                         add(archive, extra, "case-extra/" + relative.as_posix())
@@ -1238,6 +1251,15 @@ def export_package(
                 for path in missing
                 if Path(path).is_symlink() or str(Path(path).resolve()) not in mapping
             ]
+            # Refuse an incomplete cold archive before it replaces an earlier backup.
+            if any(
+                Path(path).resolve().is_relative_to(local)
+                for path in missing
+                for local in required_folders
+            ):
+                raise ValueError(
+                    "L’archive ne contient pas toutes les sources locales ; espace conservé."
+                )
             manifest = dict(
                 format="fireblade-case-package",
                 version=1,
@@ -1372,11 +1394,8 @@ def import_package(library, source, *, max_bytes=None):
                 raise ValueError("Invalid closed analysis state")
             open_count = sum(not doc.get("closed") for doc in documents)
             active = manifest["active"]
-            if documents and (
-                type(active) is not int
-                or not (0 <= active < open_count or (open_count == 0 and active == -1))
-            ):
-                raise ValueError("Onglet actif invalide")
+            if documents:
+                _validate_active(active, open_count)
             original = manifest.get("case")
             if not isinstance(original, dict) or any(
                 not isinstance(original.get(key), str)

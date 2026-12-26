@@ -1317,3 +1317,39 @@ def test_event_host_is_distinct_from_catscale_collector_in_observation(host):
     [event] = case_workspace.load(lib.library.folder(cid))["evidence_events"]
     assert event["machine"] == "EVENT-HOST"
     assert event["field_sources"]["machine"]["columns"] == ["Hôte déclaré"]
+
+
+@pytest.mark.parametrize("operation", ["save_case", "export_package"])
+@pytest.mark.parametrize("damage", ["missing", "incomplete"])
+def test_incomplete_session_does_not_replace_case_or_good_package(host, operation, damage):
+    lib, cid, _ = host
+    first, closed = _sources(host, ("One", "Two"))
+    _save(lib, cid, [first], closed=[closed])
+    lib.export_package(cid)
+    previous = lib.package_file(cid).read_bytes()
+    data = lib.library.read(cid)
+    session = lib.library.session_path(data)
+    if damage == "missing":
+        session.unlink()
+    else:
+        payload = json.loads(session.read_text())
+        payload["closed"] = []
+        session.write_text(json.dumps(payload))
+    with pytest.raises(ServiceError, match="(?i)session"):
+        getattr(lib, operation)(cid)
+    assert lib.library.read(cid) == data
+    assert lib.package_file(cid).read_bytes() == previous
+
+
+def test_invalid_active_tab_cannot_overwrite_a_restorable_package(host):
+    lib, cid, _ = host
+    _save(lib, cid, _sources(host, ("One",)))
+    lib.export_package(cid)
+    previous = lib.package_file(cid).read_bytes()
+    session = lib.library.session_path(lib.library.read(cid))
+    payload = json.loads(session.read_text())
+    payload["active"] = 1
+    session.write_text(json.dumps(payload))
+    with pytest.raises((ServiceError, ValueError), match="(?i)(active|actif|session)"):
+        lib.export_package(cid)
+    assert lib.package_file(cid).read_bytes() == previous

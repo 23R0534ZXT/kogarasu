@@ -178,3 +178,66 @@ def test_archive_cannot_be_saved_inside_removed_case(tmp_path):
         archive_and_release(
             library, data["id"], library.folder(data["id"]) / "backup.fireblade-case"
         )
+
+
+def test_release_cannot_discard_an_unregistered_standalone_analysis(tmp_path):
+    library, data, source = prepared(tmp_path)
+    folder = library.folder(data["id"])
+    standalone = folder / "pending.timeline"
+    case = Case(standalone)
+    try:
+        case.import_csv(source)
+        case.bookmark(1, "Pending case registration")
+    finally:
+        case.close()
+
+    target = tmp_path / "cold.fireblade"
+    target.write_bytes(b"older backup")
+    with pytest.raises(ValueError, match="pending.timeline"):
+        archive_and_release(library, data["id"], target)
+    assert target.read_bytes() == b"older backup"
+    assert library.read(data["id"]) == data
+    reopened = Case(standalone, read_only=True)
+    try:
+        assert reopened.bookmarks() == {1: "Pending case registration"}
+    finally:
+        reopened.close()
+
+
+def test_release_preserves_manual_files_named_like_case_metadata(tmp_path):
+    library, data, _ = prepared(tmp_path)
+    notes = library.folder(data["id"]) / "manual"
+    notes.mkdir()
+    for name in ("case.json", "coverage-state.json"):
+        (notes / name).write_bytes(b"original notes")
+    archive_and_release(library, data["id"], tmp_path / "cold.fireblade")
+    restored = restore_archive(library, data["id"])["case"]
+    received = library.folder(restored["id"]) / "case-extra" / "manual"
+    for name in ("case.json", "coverage-state.json"):
+        assert (received / name).read_bytes() == b"original notes"
+
+
+def test_release_cannot_race_a_catalogue_write(tmp_path):
+    library, data, _ = prepared(tmp_path)
+    folder = library.folder(data["id"])
+    other = InvestigationLibrary(library.root)
+    archive = tmp_path / "cold.fireblade"
+    with other.lock(data["id"]), pytest.raises(ValueError):
+        archive_and_release(library, data["id"], archive)
+    assert not archive.exists() and library.read(data["id"]) == data
+    assert (folder / "analysis.timeline").is_file()
+
+
+def test_missing_local_collection_cannot_replace_the_previous_backup(tmp_path):
+    library, data, _ = prepared(tmp_path)
+    folder = library.folder(data["id"])
+    collection = folder / "collections" / "offline"
+    data = library.record_collections(
+        data["id"], [{"path": str(collection), "name": "Offline"}], data["revision"]
+    )
+    target = tmp_path / "cold.fireblade"
+    target.write_bytes(b"previous backup")
+    with pytest.raises(ValueError):
+        archive_and_release(library, data["id"], target)
+    assert target.read_bytes() == b"previous backup"
+    assert library.read(data["id"]) == data and (folder / "analysis.timeline").is_file()

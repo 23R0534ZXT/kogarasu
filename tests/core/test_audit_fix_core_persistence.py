@@ -592,3 +592,26 @@ def test_portable_manifest_keeps_external_raw_path_when_sources_are_not_copied(t
     restored = case_package.import_package(receiver, archive)["case"]
     [analysis], _ = read_session(receiver.session_path(restored))
     assert os.fsencode(analysis.source_info["path"]) == raw_source
+
+
+@pytest.mark.parametrize("operation", ["archive", "restore"])
+def test_incomplete_session_cannot_replace_the_case(tmp_path, operation):
+    library = InvestigationLibrary(tmp_path / "cases")
+    data = library.create("Incomplete session")
+    folder = library.folder(data["id"])
+    opened = snapshot(tmp_path / "external", "opened")
+    closed = snapshot(tmp_path / "external", "closed")
+    local = folder / "closed.timeline"
+    Path(closed.path).rename(local)
+    closed = AnalysisSnapshot(str(local), closed.source_info, View(), b"")
+    saved = library.save(data["id"], [opened], 0, [], None, data["revision"], closed=[closed])
+    write_session(library.session_path(saved), [opened], 0)
+    target = tmp_path / "cold.fireblade"
+    current = library.update(data["id"], name="Live case")
+    with pytest.raises(ValueError, match="session"):
+        if operation == "archive":
+            case_storage.archive_and_release(library, data["id"], target)
+        else:
+            library.restore(data["id"], saved["revision"], current["revision"])
+    assert library.read(data["id"]) == current
+    assert local.is_file() and not target.exists()
