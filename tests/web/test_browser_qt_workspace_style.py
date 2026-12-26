@@ -24,6 +24,32 @@ def assert_no_horizontal_overflow(locator):
     assert locator.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
 
 
+def test_narrow_tables_keep_case_metadata_timeline_and_column_settings_legible(page):
+    page.set_viewport_size({"width": 390, "height": 844})
+    clipped = []
+
+    def check_headers(selector):
+        labels = page.locator(selector).get_by_role("columnheader")
+        expect(labels.first).to_be_visible()
+        clipped.extend(
+            labels.evaluate_all(
+                "cells => cells.filter(c => c.scrollWidth > c.clientWidth + 1).map(c => c.innerText)"
+            )
+        )
+
+    page.click("#tab-cases")
+    check_headers("#cases-view")
+    page.click("#tab-timeline")
+    page.wait_for_selector("#timeline-rows tr[data-tl-row]")
+    check_headers("#timeline-classic-grid")
+    page.click("#tab-analyses")
+    for action, dialog in [("summaries", "#summaries-modal"), ("sort-priority", "#sort-modal")]:
+        command(page, action, menu="view")
+        check_headers(dialog)
+        page.keyboard.press("Escape")
+    assert not clipped
+
+
 def test_checklist_uses_compact_rows_and_remains_reachable_on_narrow_windows(server):
     name = "Compact artifact review"
     make_case(server, name, "Host,Record\nLAB,One\n")
