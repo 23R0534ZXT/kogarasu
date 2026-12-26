@@ -124,6 +124,11 @@ const importDirectory = (() => {
 
   $("import-directory-close").onclick = close;
   review.onchange = paint;
+  // The floating tree covers the row details. Yield to mouse and keyboard
+  // users returning to the grid, including the bookmark note editor.
+  $("analysis-view").addEventListener("focusin", () => {
+    if (!panel.hidden) close();
+  });
   panel.addEventListener("keydown", event => {
     if (event.key === "Escape") {
       event.stopPropagation();

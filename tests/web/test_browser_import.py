@@ -913,6 +913,34 @@ def test_completed_import_opens_a_tree_of_folders(empty_page, tmp_path, archive)
     panel.wait_for(state="visible")
 
 
+@pytest.mark.parametrize("keyboard", [False, True])
+def test_import_tree_leaves_the_row_note_controls_accessible(empty_page, tmp_path, keyboard):
+    from playwright.sync_api import expect
+
+    page = empty_page
+    page.set_viewport_size({"width": 1440, "height": 810})
+    sample = tmp_path / "events.csv"
+    sample.write_text("Time,User\n2026-11-02T08:00:00Z,alice\n")
+    _open_import(page)
+    page.set_input_files("#preview-input", str(sample))
+    page.click("#preview-import")
+    panel = page.get_by_role("dialog", name="Import directory tree")
+    panel.wait_for(state="visible")
+    edit = page.get_by_role("button", name="Edit row note", exact=True)
+    if keyboard:
+        edit.press("Enter")
+    else:
+        edit.click()
+    note = page.get_by_role("textbox", name="Bookmark note", exact=True)
+    expect(note).to_be_focused()
+    note.fill("Checked the first login")
+    page.get_by_role("button", name="Save note", exact=True).click(timeout=3000)
+    expect(edit).to_have_text("Checked the first login")
+    page.click("#tab-imports")
+    page.get_by_role("button", name="Directory tree…").click()
+    expect(panel).to_contain_text("1 read")
+
+
 def test_artifacts_use_original_folders_and_filter_a_merged_grid(empty_page, tmp_path):
     from zipfile import ZipFile
 
