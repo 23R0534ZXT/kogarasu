@@ -1353,3 +1353,35 @@ def test_invalid_active_tab_cannot_overwrite_a_restorable_package(host):
     with pytest.raises((ServiceError, ValueError), match="(?i)(active|actif|session)"):
         lib.export_package(cid)
     assert lib.package_file(cid).read_bytes() == previous
+
+
+@pytest.mark.parametrize("damage", ["active", "header", "closed-header", "lease", "lock"])
+def test_history_restore_rejects_unusable_or_busy_session_before_publication(host, damage):
+    lib, cid, _ = host
+    first, second = _sources(host, ("One", "Two"))
+    _save(lib, cid, [first], closed=[second])
+    record = lib.library.read(cid)
+    path = lib.library.session_path(record)
+    _save(lib, cid, [second])
+    current = lib.library.folder(cid) / "case.json"
+    previous = current.read_bytes()
+
+    def restore():
+        lib.restore_history(cid, record["revision"] + ".json")
+
+    if damage in ("lease", "lock"):
+        with getattr(lib.library, damage)(cid), pytest.raises((ServiceError, ValueError)):
+            restore()
+    else:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if damage == "active":
+            payload["active"] = 1
+        else:
+            key = "closed" if damage == "closed-header" else "documents"
+            payload[key][0]["header"] = None
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(ServiceError, match="(?i)session"):
+            restore()
+    assert current.read_bytes() == previous
+    assert lib.rows(cid, 0)["rows"] == [[1, "Two"]]
+    lib.save_case(cid)

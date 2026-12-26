@@ -10178,9 +10178,15 @@ class Library:
         The desktop's recovery does the same: the present `case.json` is written into
         the History folder first, so a recovery is itself recoverable.
         """
+        self._require_idle_case(identifier)
+        # Coordinate with other Host and Desktop processes, from validation
+        # through publication. The per-case gate only protects this process.
+        with self.library.lease(identifier), self.library.lock(identifier):
+            return self._restore_history_locked(identifier, name)
+
+    def _restore_history_locked(self, identifier, name):
         from fireblade.core.layout import write_json
 
-        self._require_idle_case(identifier)
         folder = self.library.folder(identifier)
         if "/" in name or "\\" in name or not name.endswith(".json"):
             raise ServiceError("Invalid history name.")
@@ -10199,6 +10205,16 @@ class Library:
         session = str(recorded.get("session") or "")
         if session and not (folder / session).is_file():
             raise ServiceError("The session this state points to is no longer in the case.")
+        if session:
+            # Check the session format, active tab, views and binary headers
+            # before publication. Leave path resolution to the Host below so
+            # moved Desktop cases can still be recovered.
+            try:
+                read_session(folder / session, with_closed=True, retain_unavailable=lambda _: True)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+                raise ServiceError(
+                    "The saved session is invalid. The current state is kept."
+                ) from exc
         layouts, seen = [], set()
         # The Host can resolve moved Desktop paths; retain that feature but
         # require every recorded analysis (also a closed tab) to be available

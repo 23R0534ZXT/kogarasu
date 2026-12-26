@@ -153,3 +153,14 @@ def test_locked_history_entry_keeps_its_session(tmp_path, monkeypatch):
         saved = library.save(data["id"], [document], 0, [], None, saved["revision"])
     assert locked.exists()
     assert read_session(library.session_path(first))[0] == [document]
+
+
+def test_pruning_without_current_history_preserves_the_live_session(tmp_path):
+    library, data, document = workspace(tmp_path)
+    saved = library.save(data["id"], [document], 0, [], None, data["revision"])
+    history = library.folder(data["id"]) / "History"
+    # Model an interrupted copy of the history directory, while the actual
+    # manifest still references a readable session in the case root.
+    (history / (saved["revision"] + ".json")).rename(history / "incomplete.partial")
+    library.prune_history(data["id"])
+    assert read_session(library.session_path(saved))[0] == [document]
