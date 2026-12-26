@@ -35,7 +35,7 @@ npm run studio
 KOGARASU_CHROMIUM=/usr/bin/chromium npm run render
 ```
 
-`src/product-film.json` defines the scene timeline; `src/product-focus.json` records normalized focus rectangles; `public/product/` contains the current captures, motion clips and original score. `product_score.py` synthesizes the instrumental without third-party recordings. See `public/product/capture-manifest.json` for attribution and capture details. The render script renders every changing frame at 24 fps and holds verified stationary frames for reading, then encodes a continuous 24 fps movie. The released output is `out/kogarasu-0.16.3-product-film.mp4`. `KogarasuProductPoster` renders the README/site cover. The new `product-player.html`, `product-film.en.vtt` and `product-film.fr.vtt` are copied to `demo/index.html` and the two corresponding subtitle files on GitHub Pages, alongside the rendered MP4; archive links point to their own release assets.
+`src/product-film.json` defines the scene timeline; `src/product-focus.json` records normalized focus rectangles; `public/product/` contains the current captures, motion clips and original score. `product_score.py` synthesizes the instrumental without third-party recordings. See `public/product/capture-manifest.json` for attribution and capture details. The render script renders every changing frame at 24 fps and holds verified stationary frames for reading, then encodes a continuous 24 fps movie. The released output is `out/kogarasu-0.16.3-product-film.mp4`. `KogarasuProductPoster` renders the README/site cover. The archived renderer writes its English and French VTT files beside its MP4 under `out/`. This keeps the 1.0 player and caption files intact.
 
 ---
 
