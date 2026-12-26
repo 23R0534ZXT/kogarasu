@@ -212,7 +212,7 @@ SCENES = [
         "export",
         "Review the client copy and export HTML",
         (429, 546),
-        (1286, 931, 2068, 1011),
+        (1286, 895, 2068, 1031),
         "Check the scope, sources and privacy of the exported report.",
         "Vérifiez le périmètre, les sources et la confidentialité du rapport.",
     ),
@@ -235,7 +235,16 @@ def tracks():
         for n, scene in enumerate(SCENES):
             start = scene[0]
             stop = SCENES[n + 1][0] if n + 1 < len(SCENES) else 60
-            vtt += [f"00:00:{start:02}.000 --> 00:00:{stop - 1:02}.950", scene[column], ""]
+            position = (
+                " line:0"
+                if scene[1] in ("preview", "note", "bookmark", "confirm", "export")
+                else ""
+            )
+            vtt += [
+                f"00:00:{start:02}.000 --> 00:00:{stop - 1:02}.950{position}",
+                scene[column],
+                "",
+            ]
             if column == 5:
                 chapters += [
                     "[CHAPTER]",
