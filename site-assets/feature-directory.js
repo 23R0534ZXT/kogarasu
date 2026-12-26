@@ -162,6 +162,7 @@
 
   // The driver can display the same paths even when no case container is running.
   const tabs = {"Cases":"cases","Imports":"imports","Disk explorer":"disks","Analyses":"analyses",
+    "Files & recovery":"recovery","Memory":"memory",
     "Timeline":"timeline","Findings":"graph","Actions & tracking":"actions"};
   let restoreMenuFocus = true;
   function leaveForAction() {

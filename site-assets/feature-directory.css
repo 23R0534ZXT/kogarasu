@@ -29,3 +29,25 @@
 .fd-more ul{margin:.45em 0 0;padding-left:1.25em}
 .fd-go{margin:.7em 0 0;border:1px solid var(--fd-rule);border-radius:3px;background:var(--fd-surface);color:var(--fd-ink);padding:.25em .6em;font:inherit;cursor:pointer}
 .fd-empty{padding:1em 0;color:var(--fd-quiet)}
+
+/* The in-application help is a compact index. The public feature site uses
+   the shared card renderer without the Host dialog, and keeps its own layout. */
+.fd-dialog .fd-content{padding:5px}
+.fd-dialog .fd-titlebar{padding:4px 8px;background:var(--alt)}
+.fd-dialog .fd-toolbar{gap:5px}
+.fd-dialog .fd-toolbar :is(input,select){padding:3px 5px;border-radius:0}
+.fd-dialog .fd-group>summary{min-height:24px;background:var(--alt);padding-inline-start:4px}
+.fd-dialog .fd-cards{display:block;padding:0}
+.fd-dialog .fd-card{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,100px);
+  align-items:start;gap:4px 8px;padding:5px;border:0;border-bottom:1px solid var(--grid-line)
+}
+.fd-dialog .fd-card:nth-child(even){background:var(--alt)}
+.fd-dialog .fd-card h4{grid-column:1;grid-row:1}
+.fd-dialog .fd-card :is(.fd-description,.fd-path,.fd-more){grid-column:2;margin:0}
+.fd-dialog .fd-card .fd-go{grid-column:3;grid-row:1;margin:0;border-radius:0;white-space:normal}
+@media(max-width:540px){
+  .fd-dialog .fd-card{grid-template-columns:minmax(0,1fr) auto}
+  .fd-dialog .fd-card :is(.fd-description,.fd-path,.fd-more){grid-column:1/-1}
+  .fd-dialog .fd-card .fd-go{grid-column:2}
+}

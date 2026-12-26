@@ -1,23 +1,32 @@
 (() => {
-  const views = {
-    timeline: ["timeline.webp", "Timeline of case evidence", "Timeline histogram and timestamped source rows from a Kogarasu case"],
-    lineage: ["lineage.webp", "Recorded process ancestry", "Process lineage view with parent, selected process, children and supporting evidence"],
-    analyses: ["analyses.webp", "Analysis grid and bookmarks", "Kogarasu Analyses grid with highlighted rows and bookmarked evidence"],
-    "my-graphs": ["my-graphs-network.webp", "Segmented network and custom appliance in My graphs", "My graphs canvas with a gateway, custom Team appliance and a core switch joining devices in two network zones"],
-    "report-studio": ["report-studio.webp", "Editing a client report in Kogarasu", "Kogarasu report editor with two confirmed observations, their source rows, a section outline and the saved revision"]
-  };
   const links = document.querySelectorAll("[data-view]");
   const screenshot = document.getElementById("screenshot");
+  const caption = document.getElementById("screenshot-caption");
+  const views = {
+    timeline: ["timeline.webp", caption.textContent, screenshot.alt],
+    analyses: ["analyses.webp", "20 matching logons in demo.csv", "Analyses grid filtered to Interactive logon with the first record selected"],
+    lineage: ["lineage.webp", "Recorded launch of PowerShell on WK-01", "Process lineage with the parent, selected process, child and two source records"],
+    "my-graphs": ["my-graphs-network.webp", "Network topology in My graphs", "Diagram of a perimeter firewall and a core switch connecting a workstation, application server and data store"],
+    "report-studio": ["report-studio.webp", "Client report for a workstation access review", "Report editor with a section outline, investigation summary, case snapshot and document checks"]
+  };
   for (const button of links) button.addEventListener("click", () => {
-    const view = button.dataset.view;
-    const [file, caption, alt] = views[view];
+    const [file, description, alt] = views[button.dataset.view];
     for (const item of links) item.setAttribute("aria-pressed", String(item === button));
     const path = `site-assets/${file}`;
     screenshot.src = path;
     screenshot.alt = alt;
     document.getElementById("screenshot-link").href = path;
-    document.getElementById("screenshot-caption").textContent = caption;
+    document.getElementById("full-size").href = path;
+    caption.textContent = description;
   });
-  const directory = window.featureDirectory.mount(document.getElementById("directory-controls"), "features.json");
-  document.querySelectorAll('a[href="#features"]').forEach(link => link.addEventListener("click", () => directory.focus()));
+  document.querySelector(".screenshot-tabs").hidden = false;
+
+  if (!window.featureDirectory) return;
+  const controls = document.getElementById("directory-controls");
+  window.featureDirectory.mount(controls, "features.json");
+  const search = controls.querySelector('input[type="search"]');
+  document.querySelectorAll('a[href="#features"]').forEach(link => link.addEventListener("click", () => {
+    // Let the fragment scroll to the heading before moving keyboard focus to search.
+    requestAnimationFrame(() => search.focus({preventScroll: true}));
+  }));
 })();
