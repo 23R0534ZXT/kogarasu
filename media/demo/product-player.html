@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#161616">
-  <meta name="description" content="Explore every major Kogarasu Host workspace, from evidence collection and analysis to network diagrams and the integrated client report studio.">
-  <title>Kogarasu · Every trace. One coherent case.</title>
+  <meta name="description" content="Follow a Windows sign-in from demo.csv to a cited observation in Kogarasu Host 1.0.">
+  <title>Kogarasu · From logon to evidence</title>
   <style>
     :root {color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#141414;color:#f7efdf;--muted:#c5b9ac;--accent:#fa785a;--line:#59473c}
     *{box-sizing:border-box} body{margin:0;background:radial-gradient(ellipse at 90% 0,#3b251e,transparent 48%)}
@@ -30,16 +30,44 @@
 <main>
   <header><a class="brand" href="../"><img src="../site-assets/kogarasu-mark.png" alt="">Kogarasu <span>Host</span></a><a href="../#features">Feature directory</a></header>
   <section aria-labelledby="film-title">
-    <p class="meta" style="margin:22px 0 0">Product film / 0.16.3</p>
-    <h1 id="film-title">Every trace. One coherent case.</h1>
-    <p class="lead">Explore the complete Kogarasu workspace: evidence collection, timeline and record-level analysis, verified findings, network diagrams, actions and client reporting. Real application views, synthetic evidence, original instrumental score.</p>
-    <div class="video-shell"><video id="film" controls playsinline preload="metadata" poster="../site-assets/product-player.webp" src="kogarasu-0.16.3-product-film.mp4?layout=full-frame" aria-label="Kogarasu Host 0.16.3 product film"><track kind="subtitles" src="product-film.en.vtt" srclang="en" label="English"><track kind="subtitles" src="product-film.fr.vtt" srclang="fr" label="Français"></video><div class="video-meta"><span>4:20 · Full HD · English / French subtitles · Original instrumental</span><span>Actual Host 0.16.3 views</span></div></div>
-    <div class="actions"><a class="primary" href="kogarasu-0.16.3-product-film.mp4?layout=full-frame" download="kogarasu-0.16.3-product-film.mp4">Download MP4</a><a href="https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.3">Release notes</a><a href="https://github.com/23R0534ZXT/kogarasu#quick-start">Run Kogarasu</a></div>
+    <p class="meta" style="margin:22px 0 0">Product film / 1.0.0</p>
+    <h1 id="film-title">From logon to evidence</h1>
+    <p class="lead">Which account signed in at 09:00? Follow one of 80 synthetic records from the search grid to a cited observation in the client report. Try the same case with <a href="../demo.csv" download>demo.csv</a>.</p>
+    <div class="video-shell"><video id="film" controls playsinline preload="metadata" poster="../site-assets/product-player.webp" src="kogarasu-1.0.0-product-film.mp4" aria-label="Kogarasu Host 1.0.0 product film"><track kind="subtitles" src="product-film.en.vtt?v=1" srclang="en" label="English"><track kind="subtitles" src="product-film.fr.vtt?v=1" srclang="fr" label="Français"></video><div class="video-meta"><span>1:00 · Full HD · English / French subtitles · Original instrumental</span><span>Recorded in Host 1.0.0</span></div></div>
+    <div class="actions"><a class="primary" href="kogarasu-1.0.0-product-film.mp4" download="kogarasu-1.0.0-product-film.mp4">Download MP4</a><a href="https://github.com/23R0534ZXT/kogarasu/releases/tag/v1.0.0">Release notes</a><a href="https://github.com/23R0534ZXT/kogarasu#quick-start">Run Kogarasu</a></div>
     <h2>Jump to a chapter</h2>
     <p id="chapter-status" role="status" aria-live="polite" class="meta"></p>
-    <div class="chapters" aria-label="Video chapters"><button type="button" data-time="0"><span class="time">0:00</span> The full picture</button><button type="button" data-time="20"><span class="time">0:20</span> Collect &amp; organize</button><button type="button" data-time="60"><span class="time">1:00</span> Analyze &amp; navigate</button><button type="button" data-time="100"><span class="time">1:40</span> Review &amp; verify</button><button type="button" data-time="140"><span class="time">2:20</span> Connect &amp; coordinate</button><button type="button" data-time="190"><span class="time">3:10</span> Prepare &amp; deliver</button><button type="button" data-time="230"><span class="time">3:50</span> Your workspace</button></div>
+    <div class="chapters" aria-label="Video chapters">
+      <button type="button" data-time="0"><span class="time">0:00</span> The question</button>
+      <button type="button" data-time="5"><span class="time">0:05</span> New case</button>
+      <button type="button" data-time="10"><span class="time">0:10</span> Import preview</button>
+      <button type="button" data-time="15"><span class="time">0:15</span> Analysis grid</button>
+      <button type="button" data-time="20"><span class="time">0:20</span> Search</button>
+      <button type="button" data-time="26"><span class="time">0:26</span> Add a note</button>
+      <button type="button" data-time="31"><span class="time">0:31</span> Bookmarks</button>
+      <button type="button" data-time="35"><span class="time">0:35</span> Observation</button>
+      <button type="button" data-time="40"><span class="time">0:40</span> Timeline</button>
+      <button type="button" data-time="45"><span class="time">0:45</span> Report</button>
+      <button type="button" data-time="51"><span class="time">0:51</span> HTML export</button>
+      <button type="button" data-time="55"><span class="time">0:55</span> Try the case</button>
+    </div>
   </section>
+  <details style="margin-bottom:2em"><summary>Read the transcript</summary>
+    <ol><li>Which account signed in to WS-LAB-01 at 09:00?</li>
+<li>Create a Windows case. Keep the display clock on UTC.</li>
+<li>Check the timestamps and field names before importing.</li>
+<li>In Analyses, set the search scope to This grid.</li>
+<li>Of 20 matches, the 09:00 row names alice and event 4624.</li>
+<li>The log identifies an account. Check who was on shift.</li>
+<li>Open the saved row in its original analysis.</li>
+<li>Record only what the event shows.</li>
+<li>Use the timeline to compare the logon with nearby activity.</li>
+<li>The confirmed observation points back to row 1 of demo.csv.</li>
+<li>Check the scope, sources and privacy of the exported report.</li>
+<li>Download demo.csv and repeat the investigation in Kogarasu Host 1.0.</li></ol>
+  </details>
   <section class="archive" aria-labelledby="archive-title"><h2 id="archive-title">Film archive</h2><p>Earlier walkthroughs are preserved. They document the interface in their original release.</p><div class="archive-grid">
+    <a href="kogarasu-0.16.3-product-film.mp4"><span class="meta">0.16.3 · 4:20</span><strong>Every trace. One coherent case.</strong><small>Product tour · MP4</small></a>
     <a href="https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4"><span class="meta">0.16.1 · 11:45</span><strong>Original README product guide</strong><small>Full original presentation • 52 chapters</small></a>
     <a href="https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-walkthrough.mp4"><span class="meta">0.16.1 · 11:45</span><strong>Original website walkthrough</strong><small>Earlier website edition • 42 chapters</small></a>
     <a href="https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4"><span class="meta">0.16.2 · 1:33</span><strong>The morning inventory run</strong><small>Short synthetic case walkthrough • 8 chapters</small></a>

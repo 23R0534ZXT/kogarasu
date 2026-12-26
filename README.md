@@ -1,6 +1,6 @@
-[![Kogarasu Host workspace in the product film](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
+[![Watch From logon to evidence · Kogarasu Host 1.0 · 60 seconds](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
-# Kogarasu Host
+# Kogarasu Host 1.0
 
 Kogarasu is an open-source digital forensics workspace for incident responders.
 Investigate Windows artifacts, Linux logs, disk images and memory captures in one case.
@@ -10,14 +10,22 @@ Trace findings back to the original evidence and export client reports in Englis
 
 [![Latest release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest) [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml) · [AGPL v3](#license)
 
-## What's new in 0.18.1
+## Kogarasu Host 1.0.0
 
-- **Recovery** retains fully verified outputs when stopped and preserves JPEG thumbnails and PNG metadata inside the recovered image.
-- **Case archives** preserve imports awaiting publication, including portable source directories.
-- **Analyst workflows** preserve YARA edits during loading and saving, and save cases and sessions from search and timeline overviews.
-- **Grid filters** distinguish source columns from homonymous provenance fields and accept signed numeric limits.
+[Get the release](https://github.com/23R0534ZXT/kogarasu/releases/tag/v1.0.0) · [Release notes](docs/development/RELEASE-NOTES.md) · [Validation and limitations](docs/validation/reports/1.0.0.md)
 
-[0.18.1 release notes](docs/development/RELEASE-NOTES.md) · [Qualification](docs/validation/reports/0.18.1.md)
+**Who signed in to WS-LAB-01 at 09:00?** [Watch the one-minute investigation](https://23r0534zxt.github.io/kogarasu/demo/)
+with English or French subtitles, then [try the same 80 records](#try-a-first-case).
+Follow one row from a CSV through the timeline and into a report.
+
+This release focuses on keeping investigations recoverable. Host protects the current session
+when it cannot read the full recovery history and checks the analysis count before saving or
+archiving a case. If the inventory is incomplete, investigate the missing files before retrying.
+
+**Upgrading from 0.18.x?** Back up the case library and any external evidence first.
+Use the [update instructions](#operate-the-container) and verify your cases after reopening.
+For a reproducible installation, replace the `:latest` suffix with `:1.0.0`
+in the command below. Host and Driver ship together. The legacy Windows Desktop stays at 0.7.9.
 
 ## Quick start
 
@@ -90,6 +98,9 @@ See the [offline installation, prerequisites and update guide](deploy/offline/RE
 3. In **Analyses**, leave the search scope on **This grid**, enter `Interactive logon` and
    press Enter. The grid shows 20 matching events. Open **Row details** to inspect the
    fields of a selected record.
+4. Select the **09:00:00** row. Check `alice`, event `4624` and `WS-LAB-01` against
+   the source. Add a bookmark note and reopen the row from **Bookmarks**.
+   The record identifies the account. Establishing who used it requires more evidence.
 
 For a larger exercise, the [Windows 11 sample collection](https://github.com/23R0534ZXT/kogarasu/releases/download/test-pack-v2/Fireblade-Sample-Collection-2026-11-18.zip)
 contains 183 event logs, Amcache, 60 Prefetch entries and 251 scheduled tasks.
@@ -149,9 +160,9 @@ six hours. Review changes in the [published release notes](https://github.com/23
 
 Kogarasu takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 
-### Network diagrams and artifact reviews in 0.16.3
+### Network diagrams and artifact reviews
 
-The fourth container revision restored the compact Qt-inspired workspace style: lists, toolbars and property panes follow the active palette without changing saved cases, diagrams or reports.
+Lists, toolbars and property panes follow the active palette without changing saved cases, diagrams or reports.
 
 **Findings → Attack graph → My graphs**: draw a network from a template or a blank canvas, import custom components, link nodes to evidence, and save or export in SVG/PNG.
 
@@ -446,6 +457,11 @@ time literals. By default only the optional GitHub release
 check makes an outbound request. Disable it with `FIREBLADE_UPDATE_CHECK=off`.
 
 ## Qualification and scope
+
+The [1.0.0 audit](docs/validation/reports/1.0.0.md) covers the upgrade from 0.18.4,
+case integrity checks and browser workflows. For the exact container pair and offline
+package, see the [Host containers runs](https://github.com/23R0534ZXT/kogarasu/actions/workflows/containers.yml).
+The reports below describe earlier releases and their own data sets.
 
 The 0.16.4 qualification documents the repository-wide review, independent regression cases and the local and CI qualification scope. The 0.16.3 qualification covers the report studio, the rules for including evidence in client reports, the diagram editor, the grid and the artifact review queue. [0.16.4 qualification](docs/validation/reports/0.16.4.md) · [0.16.3 qualification](docs/validation/reports/0.16.3.md) · [0.16.2 qualification](docs/validation/reports/0.16.2.md)
 
