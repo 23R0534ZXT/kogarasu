@@ -11,6 +11,7 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 - Show and copy the README's update command in the Host release banner.
 - Preserve keyboard focus when Firefox navigates to the feature directory.
+- Remove the VolWeb milestone from the roadmap now that Host includes memory analysis.
 
 ## [0.19.0] — 2026-12-26
 

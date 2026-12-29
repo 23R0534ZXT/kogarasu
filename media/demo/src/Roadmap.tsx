@@ -4,8 +4,7 @@ import {Emblem, Label, Texture} from './Demo';
 const milestones = [
   {phase: '01 / Now', title: 'Stabilize Kogarasu Host', text: 'Patch, fix and validate the forensic workflow.'},
   {phase: '02 / Next', title: 'Deploy Kogarasu Server', text: 'Work together in shared investigations.'},
-  {phase: '03 / Planned', title: 'Integrate VolWeb', text: 'Bring memory forensics into the investigation.'},
-  {phase: '04 / Later', title: 'Add the AI analyst assistant', text: 'Bring analyst assistance into the investigation.'},
+  {phase: '03 / Later', title: 'Add the AI analyst assistant', text: 'Bring analyst assistance into the investigation.'},
 ];
 
 export function Roadmap() {

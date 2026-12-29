@@ -68,7 +68,7 @@ def test_current_player_and_both_caption_tracks_match_the_renderer(tmp_path, mon
         )
 
 
-def test_archived_films_and_planned_memory_analysis_are_preserved():
+def test_archived_films_are_preserved_and_live_roadmaps_agree():
     readme = (ROOT / "README.md").read_text()
     player = (DEMO / "product-player.html").read_text()
     for name in (
@@ -79,10 +79,12 @@ def test_archived_films_and_planned_memory_analysis_are_preserved():
         assert name not in readme and name in player
     assert "## Explore Kogarasu — the product film" not in readme
     assert "https://23r0534zxt.github.io/kogarasu/demo/" in readme
-    for source in (readme.split("## Roadmap", 1)[1], (ROOT / "docs/site/index.html").read_text()):
-        assert source.index("VolWeb") < source.index("AI analyst assistant")
+    readme_roadmap = readme.split("## Roadmap", 1)[1].split("## Repository", 1)[0]
+    site_roadmap = (ROOT / "docs/site/index.html").read_text().split('id="roadmap"', 1)[1]
     roadmap = (DEMO / "src/Roadmap.tsx").read_text()
-    assert roadmap.index("VolWeb") < roadmap.index("AI analyst assistant")
+    for source in (readme_roadmap, site_roadmap, roadmap):
+        assert "VolWeb" not in source
+        assert source.index("Kogarasu Server") < source.index("AI analyst assistant")
     assert (ROOT / "docs/assets/host/kogarasu-product-cover.webp").is_file()
     assert (ROOT / "docs/assets/host/kogarasu-product-player.webp").is_file()
 

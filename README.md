@@ -534,14 +534,13 @@ the download against the SHA-256 in the release notes. See the [Desktop document
 
 ## Roadmap
 
-[![Kogarasu roadmap. Stabilize Kogarasu Host, deploy collaborative Kogarasu Server, integrate VolWeb for memory analysis, then add the AI analyst assistant.](docs/assets/host/kogarasu-roadmap.webp)](CONTRIBUTING.md)
+[![Kogarasu roadmap. Stabilize Kogarasu Host, deploy collaborative Kogarasu Server, then add the AI analyst assistant.](docs/assets/host/kogarasu-roadmap.webp)](CONTRIBUTING.md)
 
 1. Stabilize and validate Kogarasu Host.
 2. Deploy collaborative Kogarasu Server.
-3. Integrate **VolWeb** for memory forensics and analysis.
-4. Add the AI analyst assistant.
+3. Add the AI analyst assistant.
 
-These are planned milestones, not shipped features.
+[Memory analysis](#memory-forensics-in-0170) is already available in Kogarasu Host.
 
 **Help build Kogarasu.** Test the Host on a sample collection, report a reproducible
 bug, or contribute a reader improvement, test or documentation change.

@@ -5,6 +5,7 @@ same command as the README. For a Quick start installation, run it on the machin
 that runs Docker. Press Enter at the disk selection prompt to update Host.
 
 The feature directory also preserves keyboard focus when you navigate to it in Firefox.
+The public roadmap now reflects that memory analysis is already available in Host.
 
 [Update instructions](https://github.com/23R0534ZXT/kogarasu/blob/v0.19.1/README.md#operate-the-container) · [Validation](https://github.com/23R0534ZXT/kogarasu/blob/v0.19.1/docs/validation/reports/0.19.1.md)
 
