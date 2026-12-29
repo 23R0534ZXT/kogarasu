@@ -101,7 +101,7 @@ figcaption a {flex-shrink:0; color:var(--cream)}
 .directory :is(.fd-path,.fd-description,.fd-more) {font-size:14px}
 .directory .fd-group-count,.fd-count {font-variant-numeric:tabular-nums}
 .roadmap-section {padding-block:clamp(42px,5vw,76px)}
-.roadmap-grid {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:22px; list-style:none; padding:0; margin:36px 0}
+.roadmap-grid {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:22px; list-style:none; padding:0; margin:36px 0}
 .roadmap-grid li {padding-top:18px; border-top:1px solid #61534a}
 .roadmap-grid li::before {content:counter(list-item,decimal-leading-zero); color:var(--coral); font-size:14px; font-weight:600}
 .roadmap-grid h3 {font-size:21px; line-height:1.2; margin:10px 0}
