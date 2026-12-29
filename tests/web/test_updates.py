@@ -1,6 +1,8 @@
 """The update check: it compares versions, it caches, and it never says "up to date"
 when it could not ask."""
 
+from pathlib import Path
+
 from fireblade.web import updates
 
 
@@ -70,10 +72,16 @@ def test_the_command_names_the_editions_own_image():
     assert "driver" in updates.guidance("case")
 
 
-def test_upgrades_pull_images_before_the_operator_recreates_the_deployment():
-    assert updates.command("host", "0.15.1") == ["docker pull ghcr.io/23r0534zxt/kogarasu:0.15.1"]
-    assert all(line.startswith("docker pull ") for line in updates.command("driver", "0.15.1"))
-    assert "mounts" in updates.guidance("host")
+def test_host_update_matches_the_readme(monkeypatch):
+    monkeypatch.setenv("FIREBLADE_UPDATE_CHECK", "on")
+    readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8")
+    host_operations = readme.split("### Operate the container\n", 1)[1]
+    documented_command = host_operations.split("```bash\n", 1)[1].split("\n```", 1)[0]
+    checker = updates.Checker("0.15.0", "host", fetch=lambda: {"tag_name": "v0.15.1"})
+    info = checker.info()
+    assert info["available"] is True
+    assert info["command"] == [documented_command]
+    assert "Press Enter" in info["note"]
 
 
 def test_the_check_can_be_switched_off_and_then_asks_nobody(monkeypatch):

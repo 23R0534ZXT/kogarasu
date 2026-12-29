@@ -7,6 +7,11 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.19.1] — 2026-12-29
+
+- Show and copy the README's update command in the Host release banner.
+- Preserve keyboard focus when Firefox navigates to the feature directory.
+
 ## [0.19.0] — 2026-12-26
 
 - Preserve the committed case session across partial history reads, locked entries and clock rollback.

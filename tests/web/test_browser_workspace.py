@@ -11,6 +11,8 @@ from _audit import answer, command, select
 from _browser import browser_page
 from conftest import make_case
 
+from fireblade.web import updates
+
 BIG = 450
 
 
@@ -429,6 +431,7 @@ def test_the_display_settings_change_the_density_and_the_palette(page):
 
 
 def _with_update(page, available=True):
+    commands = updates.command("host", "9.9.9")
     page.route(
         "**/api/version",
         lambda route: route.fulfill(
@@ -436,10 +439,8 @@ def _with_update(page, available=True):
                 "available": available,
                 "latest": "9.9.9",
                 "current": "0.8.3",
-                "command": [
-                    "docker pull ghcr.io/example/fireblade:9.9.9 && docker rm -f fireblade"
-                ],
-                "note": "Your cases stay in their folder.",
+                "command": commands,
+                "note": updates.guidance("host"),
                 "url": "https://example.test/releases/9.9.9",
             }
         ),
@@ -447,17 +448,23 @@ def _with_update(page, available=True):
     page.evaluate("localStorage.removeItem('fb-update-dismissed')")
     page.reload()
     page.wait_for_selector("#menubar")
+    return commands[0]
 
 
 def test_the_update_band_names_the_version_and_gives_the_command(page):
-    _with_update(page)
+    expected_command = _with_update(page)
     page.wait_for_selector("#update-bar", state="visible")
     assert "9.9.9" in page.inner_text("#update-text") and "0.8.3" in page.inner_text("#update-text")
-    assert "docker pull" in page.inner_text("#update-command")
-    assert "cases stay" in page.get_attribute("#update-command", "title")
-    page.click("#update-copy")
+    assert page.inner_text("#update-command") == expected_command
+    assert "Press Enter" in page.get_attribute("#update-command", "title")
+    banner = page.locator("#update-bar")
+    copy = page.locator("#update-copy")
+    assert banner.bounding_box()["height"] <= copy.bounding_box()["height"] + 8
+    page.set_viewport_size({"width": 390, "height": 760})
+    assert banner.bounding_box()["height"] < 150
+    copy.click()
     page.wait_for_function("document.getElementById('status').innerText.includes('copied')")
-    assert "docker pull" in page.evaluate("navigator.clipboard.readText()")
+    assert page.evaluate("navigator.clipboard.readText()") == expected_command
 
 
 def test_the_update_link_opens_the_release_and_dismiss_hides_the_band_for_that_version(page):

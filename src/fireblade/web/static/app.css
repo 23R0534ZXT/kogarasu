@@ -451,6 +451,9 @@ tbody tr.sel td .cb{border-color:var(--accent-dark)}
 .updatebar code{font:10.5px monospace;background:var(--base);border:1px solid var(--border-soft);
   padding:1px 5px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .updatebar .grow{flex:1}
+@media (min-width:700px){
+  .updatebar #update-text,.updatebar .btn{flex:none}
+}
 
 /* dialog */
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.18);display:none;align-items:center;justify-content:center;z-index:100}
