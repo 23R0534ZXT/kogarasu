@@ -457,9 +457,12 @@ def test_the_update_band_names_the_version_and_gives_the_command(page):
     assert "9.9.9" in page.inner_text("#update-text") and "0.8.3" in page.inner_text("#update-text")
     assert page.inner_text("#update-command") == expected_command
     assert "Press Enter" in page.get_attribute("#update-command", "title")
+    banner = page.locator("#update-bar")
+    copy = page.locator("#update-copy")
+    assert banner.bounding_box()["height"] <= copy.bounding_box()["height"] + 8
     page.set_viewport_size({"width": 390, "height": 760})
-    assert page.locator("#update-bar").bounding_box()["height"] < 150
-    page.click("#update-copy")
+    assert banner.bounding_box()["height"] < 150
+    copy.click()
     page.wait_for_function("document.getElementById('status').innerText.includes('copied')")
     assert page.evaluate("navigator.clipboard.readText()") == expected_command
 
