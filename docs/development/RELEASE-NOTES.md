@@ -1,3 +1,13 @@
+# Kogarasu 0.19.1 — Host update banner
+
+When a new version is available, the yellow Host banner shows and copies the
+same command as the README. For a Quick start installation, run it on the machine
+that runs Docker. Press Enter at the disk selection prompt to update Host.
+
+The feature directory also preserves keyboard focus when you navigate to it in Firefox.
+
+[Update instructions](https://github.com/23R0534ZXT/kogarasu/blob/v0.19.1/README.md#operate-the-container) · [Validation](https://github.com/23R0534ZXT/kogarasu/blob/v0.19.1/docs/validation/reports/0.19.1.md)
+
 # Kogarasu 0.19.0 — From a source record to a client report
 
 Kogarasu Host 0.19 brings Windows artifacts, Linux logs, disk images and memory

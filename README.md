@@ -10,21 +10,23 @@ Trace findings back to the original evidence and export client reports in Englis
 
 [![Latest release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest) [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml) · [AGPL v3](#license)
 
-## Kogarasu Host 0.19.0
+## Kogarasu Host 0.19.1
 
-[Get the release](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.19.0) · [Release notes](docs/development/RELEASE-NOTES.md) · [Validation and limitations](docs/validation/reports/0.19.0.md)
+[Get the release](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.19.1) · [Release notes](docs/development/RELEASE-NOTES.md) · [Validation](docs/validation/reports/0.19.1.md)
 
 **Who signed in to WS-LAB-01 at 09:00?** [Watch the one-minute investigation](https://23r0534zxt.github.io/kogarasu/demo/)
 with English or French subtitles, then [try the same 80 records](#try-a-first-case).
 Follow one row from a CSV through the timeline and into a report.
 
-This release focuses on keeping investigations recoverable. Host protects the current session
+Host 0.19 protects the current session
 when it cannot read the full recovery history and checks the analysis count before saving or
 archiving a case. If the inventory is incomplete, investigate the missing files before retrying.
 
+In 0.19.1, the Host update banner displays and copies the command in the [update instructions](#operate-the-container).
+
 **Upgrading from 0.18.x?** Back up the case library and any external evidence first.
 Use the [update instructions](#operate-the-container) and verify your cases after reopening.
-For a reproducible installation, replace the `:latest` suffix with `:0.19.0`
+For a reproducible installation, replace the `:latest` suffix with `:0.19.1`
 in the command below. Host and Driver ship together. The legacy Windows Desktop stays at 0.7.9.
 
 ## Quick start

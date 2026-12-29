@@ -64,7 +64,13 @@ def parse(payload: dict) -> dict:
 
 
 def command(edition: str, tag: str) -> list:
-    """Pull the release images while preserving the operator's running deployment."""
+    """Return the update command for the running edition."""
+    if edition == "host":
+        return [
+            "curl -fsSLo kogarasu-update.sh "
+            "https://raw.githubusercontent.com/23R0534ZXT/kogarasu/main/deploy/host/update.sh"
+            " && bash kogarasu-update.sh"
+        ]
     tag = tag or "latest"
     case = f"docker pull {HOST_IMAGE}:{tag}"
     if edition == "driver":
@@ -73,6 +79,12 @@ def command(edition: str, tag: str) -> list:
 
 
 def guidance(edition: str) -> str:
+    if edition == "host":
+        return (
+            "For a Quick start installation, run this in Bash on the Docker host. "
+            "Press Enter at the disk selection prompt to update only. "
+            "For custom deployments, see the upgrade guide in deploy/host/README.md."
+        )
     if edition in {"case", "driver"}:
         return (
             "Recreate the driver with the matching case image, original volume paths, network "
