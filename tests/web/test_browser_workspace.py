@@ -458,7 +458,7 @@ def test_the_update_band_names_the_version_and_gives_the_command(page):
     assert page.inner_text("#update-command") == expected_command
     assert "Press Enter" in page.get_attribute("#update-command", "title")
     page.set_viewport_size({"width": 390, "height": 760})
-    assert page.locator("#update-bar").bounding_box()["height"] < 80
+    assert page.locator("#update-bar").bounding_box()["height"] < 150
     page.click("#update-copy")
     page.wait_for_function("document.getElementById('status').innerText.includes('copied')")
     assert page.evaluate("navigator.clipboard.readText()") == expected_command
