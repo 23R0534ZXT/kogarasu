@@ -9,7 +9,7 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.19.1] — 2026-12-29
 
-- Show and copy the README's update command in the Host release banner. Wrap the command when space is limited.
+- Show and copy the README's update command in the Host release banner.
 - Preserve keyboard focus when Firefox navigates to the feature directory.
 
 ## [0.19.0] — 2026-12-26

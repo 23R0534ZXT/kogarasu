@@ -449,7 +449,7 @@ tbody tr.sel td .cb{border-color:var(--accent-dark)}
 }
 .updatebar[hidden]{display:none}
 .updatebar code{font:10.5px monospace;background:var(--base);border:1px solid var(--border-soft);
-  padding:1px 5px;color:var(--text);overflow-wrap:anywhere}
+  padding:1px 5px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .updatebar .grow{flex:1}
 
 /* dialog */
