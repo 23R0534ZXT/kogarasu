@@ -1,4 +1,4 @@
 -r runtime.txt
-py7zr==1.1.4
+py7zr==1.1.5
 pyinstaller>=6,<7
 ruff==0.14.14
