@@ -3,7 +3,7 @@
 
 # The qualified 0.16.6-r5 image preserves the manifest-pinned reader bundle
 # when a mutable upstream download no longer provides those exact bytes.
-FROM --platform=linux/amd64 ghcr.io/23r0534zxt/kogarasu@sha256:b58fb1a1febc47cc4be49f9b15a6e7e9f892a2eac33355c18a711d470747fb5e AS qualified_readers
+FROM --platform=linux/amd64 ghcr.io/23r0534zxt/kogarasu@sha256:5430062315effc294d62da47dc5cfc807a5e63812671bc5be8d36ba63abe90fb AS qualified_readers
 
 # Memory analysis shares the Host container and has a separate Python environment.
 FROM python:3.12-slim AS memory_worker
