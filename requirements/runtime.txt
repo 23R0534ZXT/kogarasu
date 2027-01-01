@@ -1,19 +1,19 @@
 # Pinned dependencies for the Windows prototype; install prebuilt wheels.
 duckdb==1.5.6
-PySide6-Essentials==6.12.0
+PySide6-Essentials==6.12.1
 
 # Text layer of a PDF, with no OCR. Optional at import time: without it the PDF
 # reader is not offered, and everything else keeps working. Pinned in the build so
 # the published executable can read a PDF out of the box.
-pypdf==7.2.0
-PyYAML==6.0.4
+pypdf==7.4.2
+PyYAML==6.0.5
 
 openpyxl==3.1.5
 
 xlrd==2.0.2
 
 numpy==2.4.6
-idna==3.20
+idna==3.22
 
 # Read-only ESE WebCache reader and its Apache-2.0 dependencies.
 dissect.esedb==3.18
@@ -22,15 +22,15 @@ dissect.util==3.24
 
 # Linux journal objects and rotated log streams.
 lz4==4.4.5
-zstandard==0.25.0
+zstandard==0.26.0
 
 # Read-only disk images, partition tables and filesystems.
 # The legacy Windows launcher targets Python 3.11–3.13; Dissect Hypervisor
 # uses this separate backport for Zstandard-compressed QCOW2 disks.
-backports.zstd==1.8.1
+backports.zstd==1.9.0
 dissect.target==3.25.1
 dissect.fve==4.6
-pycryptodome==4.7.0
+pycryptodome==4.8.1
 dissect.database==1.1
 dissect.eventlog==3.11
 dissect.evidence==3.13
